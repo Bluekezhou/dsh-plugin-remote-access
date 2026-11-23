@@ -2,6 +2,7 @@
 import qr from 'qrcode-generator';
 import {randomBytes} from 'node:crypto';
 import {createFeishuQR} from './feishu-qr.mjs';
+import {resolveSessionBinding} from './session-binding.mjs';
 
 function image(text) { const m=qr(0,'M');m.addData(text);m.make();return m.createDataURL(5,20); }
 export const publicInfo = origin => ({origin,qr:image(origin+'/')});
@@ -13,13 +14,13 @@ async function readJSON(req) {
   let data;try{data=JSON.parse(Buffer.concat(chunks).toString());}catch{fail(400,'invalid_json');}
   if(!data||Array.isArray(data)||typeof data!=='object')fail(400,'invalid_json');return data;
 }
-export function createAdmin({auth,control,connection,upstreamOrigin,listHosts,registration=createFeishuQR()}) {
+export function createAdmin({auth,control,connection,upstreamOrigin,listHosts,registration=createFeishuQR(),sessionCandidate=resolveSessionBinding}) {
   let binding=null;
   function cancel(){registration.cancel();if(binding)clearTimeout(binding.timer);binding=null;}
   function expire(at){clearTimeout(binding.timer);binding.expiresAt=at;binding.timer=setTimeout(cancel,Math.max(1,at-Date.now()));binding.timer.unref();}
   function check(id){if(!binding || binding.id!==id || binding.expiresAt<=Date.now())fail(410,'feishu_qr_expired');}
   const reply=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});res.end(JSON.stringify(data));};
-  const state=()=>{const c=control.status(),interfaces=listHosts();return {...auth.status(),devices:auth.listDevices(),interfaces,hosts:interfaces.map(i=>i.host),nativeRemote:c.nativeRemote,enabled:c.running,host:c.host,port:c.port||7892,origin:c.publicOrigin||null,...c.running?publicInfo(c.publicOrigin):{},lastError:c.lastError||null};};
+  const state=()=>{const c=control.status(),interfaces=listHosts();return {...auth.status(),canReuseSessionFeishu:sessionCandidate()?.source==='scan',devices:auth.listDevices(),interfaces,hosts:interfaces.map(i=>i.host),nativeRemote:c.nativeRemote,enabled:c.running,host:c.host,port:c.port||7892,origin:c.publicOrigin||null,...c.running?publicInfo(c.publicOrigin):{},lastError:c.lastError||null};};
   let writing=false;
   return async(req,res)=>{
     let lock=false;
@@ -36,6 +37,12 @@ export function createAdmin({auth,control,connection,upstreamOrigin,listHosts,re
         case 'password':await auth.setPassword(d.password);cancel();break;
         case 'totp-start':{if(!auth.status().passwordSet)fail(409,'password_required');const t=auth.startTotp();extra={qr:image(t.uri),secret:t.secret};break;}
         case 'totp-confirm':auth.confirmTotp(d.code);break;
+        case 'feishu-from-session-start':{
+          if(!auth.status().passwordSet)fail(409,'password_required');const candidate=sessionCandidate();if(candidate?.source!=='scan')fail(409,'session_binding_unavailable');
+          cancel();const verify=await auth.challengeScannedFeishu(candidate);
+          binding={id:randomBytes(32).toString('base64url'),verify:code=>{if(sessionCandidate()?.revision!==candidate.revision){cancel();fail(410,'feishu_qr_expired');}verify(code);}};
+          expire(Date.now()+180000);extra={phase:'confirm',bindingId:binding.id,expiresAt:binding.expiresAt};break;
+        }
         case 'feishu-qr-start':{
           if(!auth.status().passwordSet)fail(409,'password_required');cancel();
           const started=await registration.start();binding={id:randomBytes(32).toString('base64url'),verify:null};expire(started.expiresAt);

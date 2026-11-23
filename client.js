@@ -26,14 +26,17 @@
     // Never retain the raw response, put enrollment secrets in persistent state, or accept remote QR image URLs.
     const {passwordSet,enabled,nativeRemote,methods,devices,hosts,port}=data;
     let flowExtra=null;
-    if(action==='feishu-qr-start'){
+    if(action==='feishu-from-session-start'){
+      const {phase,expiresAt,bindingId}=data.extra||{};if(phase!=='confirm'||!Number.isSafeInteger(expiresAt)||typeof bindingId!=='string'||!bindingId||bindingId.length>512)throw Error('未取得有效的飞书确认信息。');
+      flowExtra={phase,expiresAt,bindingId};
+    }else if(action==='feishu-qr-start'){
       const {qr,expiresAt,bindingId}=data.extra||{};
       if(!qrImage(qr)||!Number.isSafeInteger(expiresAt)||typeof bindingId!=='string'||!bindingId||bindingId.length>512)throw Error('未取得有效的私密二维码，请重新绑定。');
       flowExtra={qr,expiresAt,bindingId};
     }else if(action==='feishu-qr-poll'){
       if(!['pending','confirm'].includes(data.extra?.phase))throw Error('扫码状态异常，请重新绑定。');flowExtra={phase:data.extra.phase};
     }
-    return {state:{passwordSet,enabled:!!enabled,nativeRemote:!!nativeRemote,methods,devices,hosts,port,interfaces:Array.isArray(data.interfaces)?data.interfaces:[],lastError:data.lastError?(friendly(data.lastError) || '网关未能启动。请检查所选网卡和端口后重试。'):'',origin:safeOrigin(data.origin),qr:qrImage(data.qr)},
+    return {state:{passwordSet,canReuseSessionFeishu:data.canReuseSessionFeishu===true,enabled:!!enabled,nativeRemote:!!nativeRemote,methods,devices,hosts,port,interfaces:Array.isArray(data.interfaces)?data.interfaces:[],lastError:data.lastError?(friendly(data.lastError) || '网关未能启动。请检查所选网卡和端口后重试。'):'',origin:safeOrigin(data.origin),qr:qrImage(data.qr)},
       extra:action==='totp-start'?{qr:qrImage(data.extra?.qr),secret:data.extra?.secret}:action==='recovery'?{codes:data.extra?.codes}:flowExtra};
   }
   // Per mounted panel, never shared with another tab. Only a start response supplies an ID.
@@ -52,8 +55,8 @@
         }).catch(err=>{if(entry===e)cancel(err.message||'无法查询扫码状态，请重试。');}).finally(()=>{e.polling=false;if(entry===e)schedule();});},2000);
     }
     return {schedule,cancel,
-      async start(){if(disposed||entry||starting)return;starting=true;active(true);
-        try{const {extra}=await queue(()=>rpc('feishu-qr-start',{}));entry={...extra,phase:'pending'};
+      async start(reuse=false){if(disposed||entry||starting)return;starting=true;active(true);
+        try{const {extra}=await queue(()=>rpc(reuse?'feishu-from-session-start':'feishu-qr-start',{}));entry={...extra,phase:reuse?'confirm':'pending'};
           if(disposed){await cancel();return;}show(entry);expiry=timer(()=>cancel('本次绑定已过期，请重新扫码。'),Math.max(0,entry.expiresAt-now()));schedule();
         }catch(e){if(!disposed)problem(e.message);active(false);}finally{starting=false;}},
       async confirm(code){const e=entry;if(!e||e.phase!=='confirm'||e.saving||disposed)return;if(e.expiresAt<=now()){await cancel('本次绑定已过期，请重新扫码。');return;}e.saving=true;
@@ -104,7 +107,7 @@
       useEffect(()=>{if(!secret)return;const t=setTimeout(()=>{setSecret(null);notice('私密信息已从页面清除。');},4*60000);return ()=>clearTimeout(t);},[secret]);
       const submit=(label,fn,...children)=>h('form',{onSubmit:e=>{e.preventDefault();if(lock.current)return;const data=new FormData(e.currentTarget);fail('');try{fn(Object.fromEntries(data));}catch(err){fail(err.message);}}},...children,h('button',{type:'submit'},label));
       const step=(n,title,done,...children)=>h('details',{className:'vpn-step',key:`${n}:${focus}:${pending}`,open:focus===n || (n===2 && !!pending)},h('summary',null,`${n}. ${title} · ${done?'已完成':'待配置'}`),...children);
-      const common=h('h2',null,'远程登录');
+      const common=h('h2',null,'DSH 远程访问');
       if(remote)return h('section',{className:'vpn-admin'},common,h('p',null,'当前通过远程网关访问。账户、验证方式和网关只能在 DSH 原生入口管理。'),h('a',{href:'/_vpn/devices'},'管理我的登录设备'));
       const feedback=h('div',null,h('p',{role:'status','aria-live':'polite'},busy?'正在处理…':message),error&&h('p',{className:'vpn-notice',role:'alert'},error));
       if(!state)return h('section',{className:'vpn-admin'},common,feedback,!busy&&button('重新读取状态',()=>run()));
@@ -122,7 +125,7 @@
             h('h3',null,`验证器动态码 · ${bound('totp')}`),
             pending!=='totp'&&button('使用验证器绑定',()=>run('totp-start',{},extra=>{setSecret(extra);setPending('totp');notice('请扫码或手工输入密钥，再输入动态码。');})),
             pending==='totp'&&h('div',null,h('p',null,'请在私人屏幕上使用验证器扫码。勿截图分享。'),qr(secret?.qr,'添加验证器账户的私密二维码'),secret?.secret&&h('details',null,h('summary',null,'显示手工输入密钥'),h('code',{translate:'no'},secret.secret)),submit('确认绑定验证器',f=>confirmBind('totp',f),code()),button('取消绑定并清除显示',clear)),
-            h('h3',null,`飞书私聊验证码 · ${bound('feishu')}`),!scan?h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start();}},scanBusy?'正在处理…':'飞书扫码绑定'):h('div',null,
+            h('h3',null,`飞书私聊验证码 · ${bound('feishu')}`),!scan&&state.canReuseSessionFeishu&&h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start(true);}},'使用飞书会话绑定（验证收件人）'),!scan?h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start();}},scanBusy?'正在处理…':'飞书扫码绑定'):h('div',null,
                h('p',{role:'status'},scan.phase==='pending'?'请用本人的飞书扫码，保留此页面。':'验证码已发至扫码账号的飞书私聊。请在本页面输入验证码。'),
                scan.phase==='pending'&&qr(scan.qr,'使用飞书扫描此码以绑定账号，请勿分享'),h('p',null,`本次绑定截止：${stamp(scan.expiresAt)}`),
                scan.phase==='confirm'&&submit('确认绑定飞书',async({code})=>{if(!confirmAction('确认绑定后，所有远程设备需要重新登录。继续吗？'))return;setBusy('confirm');try{const s=await binding.current?.confirm(code);if(s){update(s);notice('飞书账号已绑定。');}}catch(e){fail(e.message);}finally{setBusy('');}},code()),
@@ -135,6 +138,6 @@
           focus>2&&h('div',{className:'vpn-block'},h('h3',null,'一次性恢复码'),h('p',null,'在无法使用验证器或飞书时，使用密码和一个恢复码登录。'),button('生成新的恢复码',()=>{if(confirmAction('生成新码会立即替换全部旧恢复码。准备好离线保存了吗？'))run('recovery',{},extra=>{setPending('');setSecret(extra);notice('恢复码已生成，请在私人环境展开并离线保存。');});}),Array.isArray(secret?.codes)&&h('div',null,h('details',null,h('summary',null,'显示本次恢复码'),h('pre',{translate:'no'},secret.codes.join('\n'))),button('已保存，清除显示',clear))),
           h('div',{className:'vpn-block'},h('h3',null,`已登录设备（${devices.length}）`),!devices.length?h('p',null,'暂无已登录设备。'):h('ul',null,...devices.map(d=>h('li',{key:d.id},h('strong',null,d.label||'未命名设备'),h('p',null,`最近使用：${stamp(d.lastSeenAt??d.createdAt)}　到期：${stamp(d.expiresAt)}`),button('下线此设备',()=>{if(confirmAction(`让“${d.label||'未命名设备'}”下线？它需要重新验证。`))run('revoke',{id:d.id});}))))),button('刷新状态',()=>run())));
     }
-    return {inject:['slots','locale'],apply(ctx){ctx.effect(()=>ctx.locale.register(id,{zh:{title:'远程登录'},en:{title:'Remote sign-in'}}));const t=ctx.locale.bind(id);ctx.effect(()=>ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id,order:28,label:()=>t('title')},Panel)));}};
+    return {inject:['slots','locale'],apply(ctx){ctx.effect(()=>ctx.locale.register(id,{zh:{title:'DSH 远程访问'},en:{title:'DSH Remote Access'}}));const t=ctx.locale.bind(id);ctx.effect(()=>ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id,order:28,label:()=>t('title')},Panel)));}};
   }});
 })();

@@ -45,6 +45,12 @@ test('失效状态和服务端错误不会泄漏响应中的私密文本',async(
  await assert.rejects(request(async()=>response({error:'invalid_code'},401),undefined,'totp-confirm'),/验证码/);
 });
 
+test('复用会话绑定从私聊验证码开始，不会重新发起扫码，也不直接绑定第二因子',async()=>{
+ const startExtra={phase:'confirm',bindingId:'owner-only',expiresAt:10000};
+ const initial=await request(async()=>response({...fixture,canReuseSessionFeishu:true,extra:startExtra}),null,'feishu-from-session-start');
+ assert.equal(initial.state.canReuseSessionFeishu,true);assert.deepEqual(plain(initial.extra),startExtra);
+ const a=simulate(action=>action==='feishu-from-session-start'?initial:{state:fixture});await a.flow.start(true);assert.equal(a.screens.at(-1).phase,'confirm');assert.equal(a.calls.length,1);await a.tick(2000);assert.equal(a.calls.length,1);await a.flow.confirm('123456');assert.deepEqual(a.calls.at(-1),['feishu-confirm',{bindingId:'owner-only',code:'123456'}]);
+});
 const turn=()=>new Promise(r=>setImmediate(r));
 function simulate(handler){let time=1000,visible=true,next=0;const tasks=new Map(),calls=[],screens=[],problems=[];
  const flow=mod.exports.bindingFlow({rpc:async(a,f)=>{calls.push([a,plain(f)]);return handler(a,f);},paint:v=>screens.push(v),problem:v=>problems.push(v),active:()=>{},visible:()=>visible,now:()=>time,timer:(fn,ms)=>{tasks.set(++next,{fn,at:time+ms});return next;},untimer:k=>tasks.delete(k)});
