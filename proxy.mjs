@@ -19,9 +19,9 @@ function target(raw) {
   if (/^\/(?:connect(?:\/|$)|_vpn-admin)/i.test(decoded) || [...url.searchParams.keys()].some(k => k.toLowerCase() === 'token')) fail(403);
   return raw;
 }
-function origin(value) {
+function origin(value, publicSide=false) {
   const u = new URL(value);
-  if (u.protocol !== 'http:' || u.username || u.password || u.pathname !== '/' || u.search || u.hash) throw new Error('expected bare HTTP origin');
+  if (!(u.protocol === 'http:' || (publicSide && u.protocol === 'https:')) || u.username || u.password || u.pathname !== '/' || u.search || u.hash) throw new Error('expected bare HTTP origin');
   return u;
 }
 
@@ -38,7 +38,7 @@ export function nativeTarget(upstreamOrigin) {
 }
 /** Call only after outer session admission. upstreamOrigin must be supplied by the Host, never a browser setting. */
 export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allowNativeRemote=false }) {
-  const {up, ip, family, nativeRemote} = nativeTarget(upstreamOrigin), ext = origin(publicOrigin);
+  const {up, ip, family, nativeRemote} = nativeTarget(upstreamOrigin), ext = origin(publicOrigin,true);
   if (nativeRemote && allowNativeRemote !== true) throw new Error('Non-loopback native entrance requires explicit consent');
   // Do not release an upstream socket to HTTP (including its launch token) until
   // both endpoints are verified. A loopback source prevents network-routable

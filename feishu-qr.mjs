@@ -12,7 +12,7 @@ function display(raw,code){
   if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||!url.hostname.endsWith('.feishu.cn'))throw failure('protocol');
   let decoded;try{decoded=decodeURIComponent(url.href);}catch{throw failure('protocol');}
   if(url.href.includes(code)||decoded.includes(code)||[...url.searchParams.keys()].some(k=>/device.?code|token|secret/i.test(k)))throw failure('protocol');
-  for(const [k,v] of Object.entries({from:'sdk',tp:'sdk',source:'dsh-vpn-login',name:'DSH VPN'}))url.searchParams.set(k,v);
+  for(const [k,v] of Object.entries({from:'sdk',tp:'sdk',source:'remote-access',name:'DSH Remote Access'}))url.searchParams.set(k,v);
   if(url.href.length>2048)throw failure('protocol');return url.href;
 }
 async function limitedJSON(res){

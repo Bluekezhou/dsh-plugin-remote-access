@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const id = 'vpn-login';
+  const id = 'dsh-remote-access-ui';
   const deny = Symbol('gateway');
   const qrImage = s => typeof s === 'string' && /^data:image\/(?:gif|png);base64,[\w+/=]+$/i.test(s) ? s : '';
   const safeOrigin = s => { try { const u = new URL(s); return ['http:', 'https:'].includes(u.protocol) && u.origin === s ? s : ''; } catch { return ''; } };
@@ -66,18 +66,25 @@
   }
   const gatewayAt=(location,info)=>!!info?.origin && location.origin===info.origin;
   if(typeof module!=='undefined' && module.exports && typeof window==='undefined'){module.exports={bindingFlow,request,stage,enableData,gatewayAt,hostLabel,deny};return;}
-  window.__ModuleLoader__.load({id:'dsh-plugin-vpn-login',factory(require){
-    const {createElement:h,useState,useEffect,useRef}=require('react');
+  window.__ModuleLoader__.load({id:'dsh-plugin-remote-access',factory(require){
+    const {createElement:h,Fragment,useState,useEffect,useRef}=require('react');
     const fmt=new Intl.DateTimeFormat(undefined,{dateStyle:'short',timeStyle:'short'});
     const stamp=x=>typeof x==='number' && Number.isFinite(+new Date(x))?fmt.format(x):'—';
-    const css=`.vpn-admin{max-width:48rem;overflow-wrap:anywhere}.vpn-admin h2,.vpn-admin h3{text-wrap:balance}.vpn-admin details.vpn-step,.vpn-admin .vpn-block{margin:1rem 0;padding:.8rem;border:1px solid currentColor;border-radius:.65rem}.vpn-admin fieldset{min-width:0;border:0;padding:0;margin:0}.vpn-admin summary{font-weight:600;cursor:pointer}.vpn-admin label:not(.vpn-consent){display:grid;gap:.25rem;margin:.6rem 0}.vpn-admin input:not([type=checkbox]),.vpn-admin select{max-width:100%;width:min(27rem,100%);font:inherit;box-sizing:border-box;padding:.45rem}.vpn-admin .vpn-consent{display:block;margin:.65rem 0}.vpn-admin button,.vpn-admin summary{touch-action:manipulation;min-height:2.25rem}.vpn-admin button{margin:.25rem .5rem .25rem 0;cursor:pointer}.vpn-admin :focus-visible{outline:2px solid currentColor;outline-offset:2px}.vpn-admin pre{white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.vpn-admin img{display:block;max-width:100%;height:auto;image-rendering:pixelated}.vpn-admin .vpn-notice{border-inline-start:3px solid currentColor;padding-inline-start:.7rem}.vpn-admin ul{padding-inline-start:1.5rem}`;
+    const typography=`
+      .vpn-admin{font:var(--dsw-font-s-14)}
+      .vpn-admin h2{font:var(--dsw-font-base-strong-16)}
+      .vpn-admin :is(h3,summary,strong){font:var(--dsw-font-s-strong-14)}
+      .vpn-admin button{font:inherit}
+      .vpn-admin :is(code,pre){font-family:var(--ds-font-family-code,monospace);font-size:inherit}
+    `;
+    const css=`.vpn-admin{max-width:48rem;overflow-wrap:anywhere}.vpn-admin h2,.vpn-admin h3{text-wrap:balance}.vpn-admin details.vpn-step,.vpn-admin .vpn-block{margin:1rem 0;padding:.8rem;border:1px solid currentColor;border-radius:.65rem}.vpn-admin fieldset{min-width:0;border:0;padding:0;margin:0}.vpn-admin summary{cursor:pointer}.vpn-admin label:not(.vpn-consent){display:grid;gap:.25rem;margin:.6rem 0}.vpn-admin input:not([type=checkbox]),.vpn-admin select{max-width:100%;width:min(27rem,100%);font:inherit;box-sizing:border-box;padding:.45rem}.vpn-admin .vpn-consent{display:block;margin:.65rem 0}.vpn-admin button,.vpn-admin summary{touch-action:manipulation;min-height:2.25rem}.vpn-admin button{margin:.25rem .5rem .25rem 0;cursor:pointer}.vpn-admin :focus-visible{outline:2px solid currentColor;outline-offset:2px}.vpn-admin pre{white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.vpn-admin img{display:block;max-width:100%;height:auto;image-rendering:pixelated}.vpn-admin .vpn-notice{border-inline-start:3px solid currentColor;padding-inline-start:.7rem}.vpn-admin ul{padding-inline-start:1.5rem}`;
     const button=(text,fn)=>h('button',{type:'button',onClick:fn},text);
     const input=(title,name,attrs={})=>h('label',null,title,h('input',{name,type:'text',required:true,autoComplete:'off',spellCheck:false,...attrs}));
     const code=()=>input('6 位验证码','code',{inputMode:'numeric',pattern:'[0-9]{6}',maxLength:6,autoComplete:'one-time-code'});
     const qr=(src,alt)=>src?h('img',{src,alt,width:160,height:160}):null;
     const confirmAction=prompt=>!prompt || window.confirm(prompt);
     function Panel(){
-      const onGateway=gatewayAt(window.location,window.__DSH_VPN_LOGIN__);
+      const onGateway=gatewayAt(window.location,window.__DSH_PLUGIN_REMOTE_ACCESS_GATEWAY__);
       const [remote,setRemote]=useState(onGateway),[state,update]=useState(null),[busy,setBusy]=useState(''),[message,notice]=useState(''),[error,fail]=useState('');
       const [pending,setPending]=useState(''),[secret,setSecret]=useState(null),[version,reset]=useState(0);
       const control=useRef(null),lock=useRef(false),binding=useRef(null),reserved=useRef(false);
@@ -107,7 +114,7 @@
       useEffect(()=>{if(!secret)return;const t=setTimeout(()=>{setSecret(null);notice('私密信息已从页面清除。');},4*60000);return ()=>clearTimeout(t);},[secret]);
       const submit=(label,fn,...children)=>h('form',{onSubmit:e=>{e.preventDefault();if(lock.current)return;const data=new FormData(e.currentTarget);fail('');try{fn(Object.fromEntries(data));}catch(err){fail(err.message);}}},...children,h('button',{type:'submit'},label));
       const step=(n,title,done,...children)=>h('details',{className:'vpn-step',key:`${n}:${focus}:${pending}`,open:focus===n || (n===2 && !!pending)},h('summary',null,`${n}. ${title} · ${done?'已完成':'待配置'}`),...children);
-      const common=h('h2',null,'DSH 远程访问');
+      const common=h(Fragment,null,h('style',null,typography),h('h2',null,'DSH 远程访问'));
       if(remote)return h('section',{className:'vpn-admin'},common,h('p',null,'当前通过远程网关访问。账户、验证方式和网关只能在 DSH 原生入口管理。'),h('a',{href:'/_vpn/devices'},'管理我的登录设备'));
       const feedback=h('div',null,h('p',{role:'status','aria-live':'polite'},busy?'正在处理…':message),error&&h('p',{className:'vpn-notice',role:'alert'},error));
       if(!state)return h('section',{className:'vpn-admin'},common,feedback,!busy&&button('重新读取状态',()=>run()));
@@ -138,6 +145,11 @@
           focus>2&&h('div',{className:'vpn-block'},h('h3',null,'一次性恢复码'),h('p',null,'在无法使用验证器或飞书时，使用密码和一个恢复码登录。'),button('生成新的恢复码',()=>{if(confirmAction('生成新码会立即替换全部旧恢复码。准备好离线保存了吗？'))run('recovery',{},extra=>{setPending('');setSecret(extra);notice('恢复码已生成，请在私人环境展开并离线保存。');});}),Array.isArray(secret?.codes)&&h('div',null,h('details',null,h('summary',null,'显示本次恢复码'),h('pre',{translate:'no'},secret.codes.join('\n'))),button('已保存，清除显示',clear))),
           h('div',{className:'vpn-block'},h('h3',null,`已登录设备（${devices.length}）`),!devices.length?h('p',null,'暂无已登录设备。'):h('ul',null,...devices.map(d=>h('li',{key:d.id},h('strong',null,d.label||'未命名设备'),h('p',null,`最近使用：${stamp(d.lastSeenAt??d.createdAt)}　到期：${stamp(d.expiresAt)}`),button('下线此设备',()=>{if(confirmAction(`让“${d.label||'未命名设备'}”下线？它需要重新验证。`))run('revoke',{id:d.id});}))))),button('刷新状态',()=>run())));
     }
-    return {inject:['slots','locale'],apply(ctx){ctx.effect(()=>ctx.locale.register(id,{zh:{title:'DSH 远程访问'},en:{title:'DSH Remote Access'}}));const t=ctx.locale.bind(id);ctx.effect(()=>ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id,order:28,label:()=>t('title')},Panel)));}};
+    return {inject:['slots','locale'],apply(ctx){
+      if(window.isSecureContext && gatewayAt(window.location,window.__DSH_PLUGIN_REMOTE_ACCESS_GATEWAY__) && navigator.serviceWorker){
+        const sw=navigator.serviceWorker;
+        sw.getRegistration('/').then(existing=>{if(!existing)return sw.register('/dsh-install-sw.js',{scope:'/'});}).catch(()=>{});
+      }
+      ctx.effect(()=>ctx.locale.register(id,{zh:{title:'远程访问'},en:{title:'Remote Access'}}));const t=ctx.locale.bind(id);ctx.effect(()=>ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id,order:28,label:()=>t('title')},Panel)));}};
   }});
 })();

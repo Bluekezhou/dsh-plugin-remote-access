@@ -1,13 +1,14 @@
-import http from 'node:http';
+import { createTransportServer } from './tls.mjs';
+import { servePwaAsset } from './pwa-assets.mjs';
 import { loginPage, factorPage, devicesPage } from './pages.mjs';
 
-const base = '/_vpn', sid = 'dsh_vpn_sid', challenge = 'dsh_vpn_challenge';
+const base = '/_vpn';
 function cookie(req, name) {
   const parts = (req.headers.cookie || '').split(';').map(x => x.trim()).filter(x => x.startsWith(name+'='));
   return parts.length === 1 ? parts[0].slice(name.length+1) : '';
 }
 function setCookie(name,value,age) {
-  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict${age === undefined ? '' : '; Max-Age='+age}`;
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict${name.startsWith('__Host-')?'; Secure':''}${age === undefined ? '' : '; Max-Age='+age}`;
 }
 function reply(res, status, body='', type='text/plain; charset=utf-8', headers={}) {
   res.writeHead(status, {'Content-Type':type,'Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", ...headers});res.end(body);
@@ -22,7 +23,10 @@ async function form(req) {
   for(const k of data.keys()) if(data.getAll(k).length!==1) throw Object.assign(new Error(),{status:400});
   return data;
 }
-export function createGateway({auth,proxy,publicOrigin}) {
+export function createGateway({auth,proxy,publicOrigin,tlsOptions=null}) {
+  if ((new URL(publicOrigin).protocol==='https:') !== !!tlsOptions) throw Error('gateway_transport_mismatch');
+  const prefix=tlsOptions?'__Host-':'';
+  const sid=prefix+'dsh_vpn_sid', challenge=prefix+'dsh_vpn_challenge';
   const origin = new URL(publicOrigin), steps=new Map(), active=new Map();
   const trusted=(req,strict=false)=>req.headers.host===origin.host && req.headers['sec-fetch-site']!=='cross-site' && (req.headers.origin===origin.origin || (!req.headers.origin && !strict));
   const forget=id=>{active.delete(id);proxy.revoke(id);};
@@ -37,14 +41,20 @@ export function createGateway({auth,proxy,publicOrigin}) {
     const p=req.url, post=req.method==='POST', get=req.method==='GET';
     if (!trusted(req,!['GET','HEAD'].includes(req.method))) {
       // A link from the local DSH settings page is a cross-site navigation. Only
-      // serve the public form; never authenticate/forward the cross-site request.
-      if (req.headers.host===origin.host && get && ['/',base+'/devices',base+'/login'].includes(p) && req.headers['sec-fetch-mode']==='navigate')return html(res,200,loginPage());
+      // Start a fresh same-origin navigation so Strict cookies can be checked.
+      // Never inspect credentials or forward the external navigation itself.
+      if (req.headers.host===origin.host && get && ['/',base+'/devices',base+'/login'].includes(p) && req.headers['sec-fetch-mode']==='navigate') {
+        const dest=p===base+'/devices'?base+'/devices':'/';
+        return html(res,200,`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${dest}"><title>进入远程工作区</title><p><a href="${dest}">继续访问工作区</a></p></html>`);
+      }
       return reply(res,403);
     }
     if (p.startsWith('/_vpn-admin')) return reply(res,403);
+    if (servePwaAsset(req,res)) return;
     const token=cookie(req,sid), ch=cookie(req,challenge), ip=req.socket.remoteAddress, step=steps.get(ch);
-    if(get && p===base+'/login')return html(res,200,loginPage());
     const user=token && auth.session(token);
+    if(user && ((get && p===base+'/login') || (post && [base+'/login',base+'/send',base+'/verify'].includes(p))))return redirect(res,'/');
+    if(get && p===base+'/login')return html(res,200,loginPage());
     if(!p.startsWith(base+'/')){
       if(!user)return get && (p==='/' || req.headers.accept?.includes('text/html')) ? redirect(res,base+'/login') : reply(res,401);
       active.set(user.id,true);return proxy.http(req,res,user.id);
@@ -80,7 +90,7 @@ export function createGateway({auth,proxy,publicOrigin}) {
       return html(res,status,step && p!==base+'/login'?factorPage({...step,message}):loginPage({message}));
     }
   }
-  const server=http.createServer({requestTimeout:30000,headersTimeout:15000},(req,res)=>handle(req,res).catch(e=>{if(res.headersSent)res.destroy();else reply(res,[413,415,400].includes(e.status)?e.status:503);}));
+  const server=createTransportServer(tlsOptions,{requestTimeout:30000,headersTimeout:15000},(req,res)=>handle(req,res).catch(e=>{if(res.headersSent)res.destroy();else reply(res,[413,415,400].includes(e.status)?e.status:503);}));
   server.on('upgrade',(req,socket,head)=>{
     const deny=status=>socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     try{if(!trusted(req,true))return deny('403 Forbidden');const user=auth.session(cookie(req,sid));if(!user)return deny('401 Unauthorized');active.set(user.id,true);Promise.resolve(proxy.upgrade(req,socket,head,user.id)).catch(()=>socket.destroy());}catch{socket.destroy();}

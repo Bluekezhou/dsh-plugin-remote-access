@@ -20,13 +20,19 @@ import {openAuth} from './auth.mjs';
    const gw=createGateway({auth,publicOrigin,proxy:{http(req,res,id){seen.add(id);res.end('DSH');},revoke(id){seen.delete(id);},close(){}}});
    t.after(()=>{gw.close();auth.close();if(dirname(realpathSync(dir))===root && basename(dir).startsWith('dsh-gateway-test-'))rmSync(dir,{recursive:true});});
    gw.server.listen(0,'127.0.0.1');await once(gw.server,'listening');const url='http://127.0.0.1:'+gw.server.address().port;
-   const call=(path,{body,cookie='',origin=publicOrigin}={})=>new Promise((resolve,reject)=>{const r=http.request(url+path,{method:body?'POST':'GET',headers:{host:new URL(publicOrigin).host,origin,cookie,'content-type':'application/x-www-form-urlencoded'}},async res=>{const chunks=[];for await (const b of res)chunks.push(b);resolve({status:res.statusCode,headers:{getSetCookie:()=>res.headers['set-cookie']},text:()=>Buffer.concat(chunks).toString()});});r.on('error',reject);r.end(body?new URLSearchParams(body).toString():undefined);});
+   const call=(path,{body,cookie='',origin=publicOrigin,headers={}}={})=>new Promise((resolve,reject)=>{const r=http.request(url+path,{method:body?'POST':'GET',headers:{host:new URL(publicOrigin).host,origin,cookie,...headers,'content-type':'application/x-www-form-urlencoded'}},async res=>{const chunks=[];for await (const b of res)chunks.push(b);resolve({status:res.statusCode,headers:{location:res.headers.location,getSetCookie:()=>res.headers['set-cookie']},text:()=>Buffer.concat(chunks).toString()});});r.on('error',reject);r.end(body?new URLSearchParams(body).toString():undefined);});
    await auth.setPassword('only-for-this-test');await auth.startFeishu({appId:'fixture',appSecret:'fixture',openId:'ou_self'});auth.confirmFeishu(delivered);
    assert.equal((await call('/api')).status,401);assert.equal((await call('/_vpn/login',{body:{password:'only-for-this-test'},origin:'http://other.invalid'})).status,403);
    async function login(label,method,code){const r=await call('/_vpn/login',{body:{password:'only-for-this-test'}});assert.equal(r.status,200);const ch=r.headers.getSetCookie()[0].split(';')[0];assert.equal((await call('/api',{cookie:ch})).status,401);if(method==='feishu'){const sent=await call('/_vpn/send',{body:{},cookie:ch});assert.equal(sent.status,200);code=delivered;}
    const result=await call('/_vpn/verify',{body:{method,code,label,remember:'1'},cookie:ch});assert.equal(result.status,303);return result.headers.getSetCookie().find(x=>x.startsWith('dsh_vpn_sid=')).split(';')[0];}
    const phone=await login('phone','feishu'),laptop=await login('laptop','recovery',auth.makeRecoveryCodes()[0]);
-   for(const cookie of [phone,laptop])assert.equal(await (await call('/api',{cookie})).text(),'DSH');
+   for(const [path,body] of [['/_vpn/login',undefined],['/_vpn/login',{}],['/_vpn/send',{}],['/_vpn/verify',{}]]) {
+      const resumed=await call(path,{cookie:phone,body});assert.equal(resumed.status,303);assert.equal(resumed.headers.location,'/');
+    }
+    const landing=await call('/',{headers:{'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate'}});
+    assert.equal(landing.status,200);assert.match(landing.text(),/http-equiv="refresh" content="0;url=\/"/);assert.doesNotMatch(landing.text(),/<form/);
+    assert.equal((await call('/_vpn/login')).status,200);
+    for(const cookie of [phone,laptop])assert.equal(await (await call('/api',{cookie})).text(),'DSH');
    const id=auth.listDevices().find(x=>x.label==='phone').id;assert.equal((await call('/_vpn/revoke',{cookie:laptop,body:{id}})).status,303);
    assert.equal(seen.has(id),false);assert.equal((await call('/api',{cookie:phone})).status,401);assert.equal(await (await call('/api',{cookie:laptop})).text(),'DSH');
  });

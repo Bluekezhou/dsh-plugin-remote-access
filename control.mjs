@@ -6,6 +6,7 @@ import { mkdirSync, lstatSync, openSync, closeSync, constants, fstatSync, readFi
 import { resolve, join } from 'node:path';
 import { createProxy, nativeTarget } from './proxy.mjs';
 import { createGateway } from './server.mjs';
+import { gatewayTransport } from './tls.mjs';
 
 function reject(code,status=400){throw Object.assign(new Error(code),{code,status});}
 function privateIP(host){
@@ -50,13 +51,15 @@ export function createControl({stateDir,auth,upstreamOrigin,getLaunchToken}){
     if(disposed)reject('control_closed',409);if(!input || typeof input.host!=='string')reject('invalid_gateway_address');
     const conf={...listenerConfig(input.host,input.port),allowNativeRemote:input.allowNativeRemote===true};
     if(!listPrivateAddresses().some(x=>x.host===conf.host))reject('gateway_address_not_local');
+    const {publicOrigin,tlsOptions}=gatewayTransport(conf.host,conf.port,process.env,stateDir);
+    conf.publicOrigin=publicOrigin;
     const native=nativeTarget(upstreamOrigin);nativeRemote=native.nativeRemote;
     if(nativeRemote&&!conf.allowNativeRemote)reject('native_remote_requires_confirmation',409);
     if(native.up.origin===conf.publicOrigin)reject('gateway_matches_native');
     const factors=auth.status();if(!factors.passwordSet||!factors.methods.some(x=>x==='totp'||x==='feishu'))reject('bind_password_and_factor_first',409);
     if(gateway){if(config.publicOrigin!==conf.publicOrigin)reject('stop_before_changing_gateway',409);return status();}
     const proxy=createProxy({upstreamOrigin,publicOrigin:conf.publicOrigin,getLaunchToken,allowNativeRemote:conf.allowNativeRemote});
-    const next=createGateway({auth,proxy,publicOrigin:conf.publicOrigin});
+    const next=createGateway({auth,proxy,publicOrigin:conf.publicOrigin,tlsOptions});
     try{const ready=once(next.server,'listening');next.server.listen({host:conf.host,port:conf.port,exclusive:true});await ready;
       if(save)file.save({enabled:true,host:conf.host,port:conf.port,allowNativeRemote:conf.allowNativeRemote});
       gateway=next;config=conf;lastError=null;return status();

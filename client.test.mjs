@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const src=readFileSync(new URL('./client.js',import.meta.url),'utf8');
+test('loading, gateway and configured views use the same native settings typography',()=>{
+  for(const [gateway,state] of [[false,null],[true,null],[false,{...fixture,interfaces:[]}]]) {
+    let panel, module, i=0;const origin='https://fixture.invalid';
+    const window={location:{origin},__DSH_REMOTE_ACCESS__:{type:'baseline'},__DSH_PLUGIN_REMOTE_ACCESS_GATEWAY__:gateway?{origin}:null,__ModuleLoader__:{load:m=>{module=m;}}};
+    runInNewContext(src,{window});
+    module.factory(()=>({Fragment:'fragment',createElement:(tag,props,...children)=>({tag,children}),useRef:()=>({}),useEffect(){},useState:v=>[i++===1?state:v,()=>{}]})).apply({
+      effect:f=>f(),locale:{register(){},bind:()=>()=>''},slots:{inject:(_,f)=>f(),register:(_,p)=>{panel=p;}}});
+    const styles=n=>n?.tag==='style'?n.children:n?.children?.flatMap(styles)??[];
+    const css=styles(panel()).join('');assert.match(css,/\.vpn-admin\{[^}]*font:var\(--dsw-font-s-14\)/);
+    assert.match(css,/\.vpn-admin h2\{[^}]*font:var\(--dsw-font-base-strong-16\)/);
+    assert.match(css,/\.vpn-admin button\{[^}]*font:inherit/);
+  }
+});
 const mod={exports:{}};runInNewContext(src,{module:mod,URL});
 const {stage,request,gatewayAt,enableData,hostLabel,deny}=mod.exports;
 const fixture={passwordSet:true,methods:['totp'],devices:[],hosts:['10.1.2.3'],enabled:false,port:7892};
