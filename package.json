@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-remote-access",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "VPN-only two-factor sign-in for a personal DSH web instance",
