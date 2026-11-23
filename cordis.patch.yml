@@ -1,0 +1,5 @@
+- insert:
+    - id: vpn-login
+      name: dsh-plugin-vpn-login
+    - id: vpn-login-gateway
+      name: dsh-plugin-vpn-login/gateway-qr

@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {once} from 'node:events';
+import {mkdtempSync,realpathSync,rmSync} from 'node:fs';
+import {join,basename,dirname} from 'node:path';
+import {tmpdir} from 'node:os';
+import {openAuth} from './auth.mjs';
+import {createAdmin} from './admin.mjs';
+
+ test('native-only wizard: unauthenticated/bootstrap, CSRF, factor proof, status redaction, consent',async t=>{
+ const root=realpathSync(tmpdir()),dir=mkdtempSync(join(root,'dsh-wizard-'));let delivered;
+ const auth=openAuth({stateDir:dir,sendFeishuMessage:async(_,code)=>{delivered=code;}});let enabled=false;
+ const control={status:()=>({nativeRemote:true,running:enabled,...enabled?{publicOrigin:'http://10.0.0.2:7892'}:{}}),enable(input){assert.strictEqual(input.allowNativeRemote,true);enabled=true;},disable(){enabled=false;}};
+ const peer={id:'browser',principal:{kind:'owner'}},connection={browserPeer:peer,admit:r=>r.headers.cookie==='browser'?{peer}:r.headers.cookie==='api'?{peer:{...peer,id:'api'}}:{rejection:401}};
+ let polls=0; const registration={cancel(){},async start(){return {url:'https://accounts.feishu.cn/example',expiresAt:Date.now()+60000};},async poll(){return ++polls===1?{status:'pending'}:{status:'ready',credentials:{appId:'example',appSecret:'mock-secret',openId:'ou_owner'}};}};
+ const handler=createAdmin({auth,connection,control,registration,upstreamOrigin:'http://127.0.0.1:12345',listHosts:()=>[{host:'10.0.0.2',name:'tun0'}]});
+ const s=http.createServer(handler);s.listen(0,'127.0.0.1');await once(s,'listening');const origin='http://127.0.0.1:'+s.address().port;
+ t.after(()=>{s.close();s.closeAllConnections();auth.close();if(dirname(realpathSync(dir))===root && basename(dir).startsWith('dsh-wizard-'))rmSync(dir,{recursive:true});});
+ const call=(d,cookie='browser',o=origin)=>fetch(origin+'/_vpn-admin',{method:d?'POST':'GET',headers:{origin:o,cookie,'Content-Type':'application/json'},body:d?JSON.stringify(d):undefined});
+ assert.equal((await call(null,'')).status,401);assert.equal((await call(null,'api')).status,403);assert.equal((await call({action:'password',password:'example-local-owner'},'browser','http://bad.invalid')).status,403);
+ assert.equal((await (await call()).json()).passwordSet,false);
+ let r=await call({action:'password',password:'example-local-owner'});assert.equal(r.status,200);assert.equal((await r.json()).passwordSet,true);
+ r=await call({action:'totp-start'});let out=await r.json();assert.match(out.extra.qr,/^data:image/);assert.ok(out.extra.secret.length>20);assert.equal((await (await call()).text()).includes(out.extra.secret),false);
+ const start=async()=>(await (await call({action:'feishu-qr-start'})).json()).extra;
+ const old=await start();await call({action:'feishu-qr-cancel',bindingId:old.bindingId});const {bindingId,qr}=await start();assert.match(qr,/^data:image/);assert.equal((await call({action:'feishu-qr-poll',bindingId:old.bindingId})).status,410);
+ assert.equal((await (await call({action:'feishu-qr-poll',bindingId})).json()).extra.phase,'pending');assert.equal((await (await call({action:'feishu-qr-poll',bindingId})).json()).extra.phase,'confirm');assert.equal((await (await call()).json()).methods.includes('feishu'),false);
+ assert.equal((await call({action:'feishu-confirm',code:delivered})).status,410);assert.equal((await call({action:'feishu-confirm',bindingId,code:'bad'})).status,401);out=await (await call({action:'feishu-confirm',bindingId,code:delivered})).json();assert.deepEqual(out.methods,['feishu']);assert.equal((await call({action:'feishu-confirm',bindingId,code:delivered})).status,410);
+ out=await (await call({action:'recovery'})).json();assert.equal(out.extra.codes.length,10);r=await call();assert.equal(r.headers.get('cache-control'),'no-store');const txt=await r.text();assert.equal(txt.includes(out.extra.codes[0]),false);assert.equal(txt.includes('mock-secret'),false);
+ out=await (await call({action:'enable',port:7892,host:'10.0.0.2',allowNativeRemote:true})).json();assert.equal(out.enabled,true);assert.deepEqual(out.interfaces,[{host:'10.0.0.2',name:'tun0'}]);assert.match(out.qr,/^data:image/);
+ out=await (await call({action:'disable'})).json();assert.equal(out.enabled,false);
+ });

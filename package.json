@@ -1,0 +1,60 @@
+{
+  "name": "dsh-plugin-vpn-login",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "VPN-only two-factor sign-in for a personal DSH web instance",
+  "engines": {
+    "dsh": "0.2.2-rc.5",
+    "node": ">=22.13.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./gateway": "./gateway-qr.js",
+    "./gateway-qr": "./gateway-qr.js",
+    "./gateway-qr/icon": "./icon.svg",
+    "./gateway-qr/locale/*.json": "./locale/*.json",
+    "./gateway/locale/*.json": "./locale/*.json",
+    "./gateway/icon": "./icon.svg",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "qrcode-generator": "2.0.4"
+  },
+  "files": [
+    "index.js",
+    "gateway.js",
+    "admin.mjs",
+    "feishu-qr.mjs",
+    "gateway-qr.js",
+    "control.mjs",
+    "client.js",
+    "server.mjs",
+    "pages.mjs",
+    "auth.mjs",
+    "cli.mjs",
+    "proxy.mjs",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}
