@@ -10,16 +10,16 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-async function listen(server) { server.listen(0,'127.0.0.1'); await once(server,'listening'); return 'http://127.0.0.1:'+server.address().port; }
-async function setup(t) {
-  let mints = 0, cookies = [], lastHeaders, active = true;
+async function listen(server, port=0, host='127.0.0.1') { server.listen(port,host); await once(server,'listening'); return `http://${host}:${server.address().port}`; }
+async function setup(t, {host='127.0.0.1', nativePort=0, gatewayPort=0}={}) {
+  let mints = 0, cookies = [], lastHeaders, lastUrl, active = true;
   const up = http.createServer((req,res) => {
     if (req.url === '/?token=test') {
       const name = 'dsh-auth-'+createHash('sha256').update(req.headers.host).digest('base64url');
       const pair = `${name}=v1.device${++mints}.sign`; cookies.push(pair);
       res.writeHead(303,{location:'./','set-cookie':pair+'; HttpOnly'}); return res.end();
     }
-    lastHeaders = req.headers;
+    lastHeaders = req.headers; lastUrl = req.url;
     if (!cookies.includes(req.headers.cookie)) { res.writeHead(401); return res.end(); }
     if(req.url === '/redirect') res.writeHead(303,{location:'/?token=test'});
     else res.writeHead(200,{'set-cookie':'unexpected=secret','content-type':'application/octet-stream'});
@@ -30,15 +30,17 @@ async function setup(t) {
     const accept = createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\nSet-Cookie: unsafe=value\r\n\r\n`); sock.on('error',()=>{}); sock.on('end',()=>sock.destroy()); sock.pipe(sock);
   });
-  const upstreamOrigin=await listen(up), outer=http.createServer((req,res)=>proxy.http(req,res,active ? (req.headers['x-test-id'] || 'one') : null));
+  const outer=http.createServer((req,res)=>proxy.http(req,res,active ? (req.headers['x-test-id'] || 'one') : null));
   outer.on('upgrade',(req,sock,head)=>proxy.upgrade(req,sock,head,req.headers['x-test-id'] || 'one'));
-  const publicOrigin=await listen(outer), proxy=createProxy({upstreamOrigin,publicOrigin,getLaunchToken:()=> 'test'});
-  t.after(()=>{ proxy.close(); outer.closeAllConnections(); up.closeAllConnections(); outer.close(); up.close(); });
+  let proxy;
+  t.after(()=>{ proxy?.close(); outer.closeAllConnections(); up.closeAllConnections(); outer.close(); up.close(); });
+  const upstreamOrigin=await listen(up,nativePort,host), publicOrigin=await listen(outer,gatewayPort,host);
+  proxy=createProxy({upstreamOrigin,publicOrigin,getLaunchToken:()=> 'test'});
   const call=(path='/',headers={},method='GET',body)=>new Promise((resolve,reject)=>{
     const r=http.request(publicOrigin,{path,headers,method,agent:false},res=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({code:res.statusCode,headers:res.headers,body:Buffer.concat(chunks)}));}); r.on('error',reject);r.end(body);
   });
   const ws=(id)=>new Promise((resolve,reject)=>{const r=http.request(publicOrigin,{path:'/api/remote.mux',headers:{origin:publicOrigin,connection:'Upgrade',upgrade:'websocket','sec-websocket-key':'AAAAAAABAAAAAAABAAAAAA==','sec-websocket-version':'13','x-test-id':id}});r.on('error',reject);r.on('upgrade',(res,s)=>resolve([res,s]));r.on('response',res=>reject(new Error(String(res.statusCode))));r.end();});
-  return {proxy,publicOrigin,upstreamOrigin,call,ws,getHeaders:()=>lastHeaders, mints:()=>mints, clear:()=>{active=false;}};
+  return {proxy,publicOrigin,upstreamOrigin,call,ws,getHeaders:()=>lastHeaders, getUrl:()=>lastUrl, mints:()=>mints, clear:()=>{active=false;}};
 }
 
 // Installed package intentionally does not export its private BrowserAuth class. Import the shipped
@@ -83,6 +85,50 @@ test('device session gates browser cookie minting; native and forwarded credenti
   assert.equal(seen.authorization,undefined);assert.equal(seen.forwarded,undefined);assert.equal(seen['x-forwarded-for'],undefined);
   await Promise.all([f.call(),f.call(),f.call('/',{'x-test-id':'two'}),f.call('/',{'x-test-id':'two'})]);assert.equal(f.mints(),2);
   assert.equal((await f.call('/redirect')).code,502); f.clear(); assert.equal((await f.call()).code,401);
+});
+for (const [route, marker, otherMarker] of [
+  ['settings','x-auto-memory-settings','x-auto-memory-task'],
+  ['tasks','x-auto-memory-task','x-auto-memory-settings'],
+]) test(`auto-memory ${route} marker crosses authorities only for an admitted canonical POST`, async t => {
+  // Keep normal CI parallel-safe; opt in to the deployment port pair on a separate loopback IP.
+  const f = await setup(t, process.env.DSH_TEST_GATEWAY_PORT_PAIR === '1'
+    ? {host:'127.0.0.2', gatewayPort:7892, nativePort:7891} : {});
+  const path = `/api/auto-memory/${route}`;
+  const headers = {origin:f.publicOrigin, [marker]:'1', [otherMarker]:'1', 'content-type':'application/json'};
+  const body = route === 'settings' ? '{"enabled":false}' : '{"sessionId":"test"}';
+  for (const [change, status] of [
+    [{origin:undefined},403], [{origin:'null'},403], [{origin:f.upstreamOrigin},403],
+    [{origin:f.publicOrigin+'/'},403], [{origin:[f.publicOrigin,f.publicOrigin]},400],
+    ...['same-site','cross-site','none','invalid','same-origin, same-site'].map(site=>[{'sec-fetch-site':site},403]),
+    [{'sec-fetch-site':['same-origin','same-origin']},400], [{[marker]:['1','1']},400],
+  ]) {
+    const input = {...headers,...change}; if (input.origin === undefined) delete input.origin;
+    assert.equal((await f.call(path,input,'POST',body)).code,status);
+  }
+  assert.equal(f.mints(),0); assert.equal(f.getHeaders(),undefined);
+  for (const metadata of [{},{'sec-fetch-site':'same-origin'}]) {
+    const result = await f.call(path,{...headers,...metadata},'POST',body);
+    assert.equal(result.code,200); assert.equal(result.body.toString(),body);
+    const seen = f.getHeaders(); assert.equal(seen[marker],'1'); assert.equal(seen[otherMarker],undefined); assert.equal(seen.origin,f.upstreamOrigin);
+    assert.equal(seen.host,new URL(f.upstreamOrigin).host); assert.match(seen.cookie,/=v1.device1.sign$/);
+  }
+  for (const [url,h,method] of [
+    [path,{origin:f.publicOrigin},'POST'], [path,{...headers,[marker]:'0'},'POST'],
+    [path,{...headers,[marker]:'1, 1'},'POST'], [path,headers,'GET'], [path,headers,'HEAD'],
+    [path,{origin:f.publicOrigin,[otherMarker]:'1'},'POST'],
+    ...['/api/other',path+'/',path+'?a=1',`/api/%61uto-memory/${route}`].map(p=>[p,headers,'POST']),
+  ]) {
+    assert.equal((await f.call(url,h,method)).code,200); assert.equal(f.getHeaders()[marker],undefined);
+  }
+  if (route === 'tasks') {
+    const list = path+'?sessionId=test%2Fsession';
+    for (const h of [{},headers]) {
+      assert.equal((await f.call(list,h)).code,200); assert.equal(f.getUrl(),list);
+      assert.equal(f.getHeaders()[marker],undefined); assert.equal(f.getHeaders()[otherMarker],undefined);
+    }
+  }
+  const last = f.getHeaders(); f.clear();
+  assert.equal((await f.call(path,headers,'POST',body)).code,401); assert.equal(f.getHeaders(),last);
 });
 test('external launch-token paths, ambiguous paths, Host and Origin are rejected before exchange',async t=>{
   const f=await setup(t);

@@ -5,6 +5,10 @@ import { networkInterfaces } from 'node:os';
 
 // The public listener owns device credentials; never forward arbitrary browser headers.
 const requestFields = ['accept', 'accept-encoding', 'accept-language', 'content-type', 'content-length', 'range', 'if-range', 'if-none-match', 'if-modified-since', 'last-event-id'];
+const postMarkers = new Map([
+  ['/api/auto-memory/settings', 'x-auto-memory-settings'],
+  ['/api/auto-memory/tasks', 'x-auto-memory-task'],
+]);
 const responseFields = ['content-type', 'content-length', 'content-encoding', 'content-range', 'accept-ranges', 'content-disposition', 'etag', 'last-modified', 'vary', 'content-security-policy', 'cross-origin-opener-policy', 'cross-origin-embedder-policy', 'cross-origin-resource-policy', 'x-content-type-options', 'x-frame-options'];
 const pick = (h, names) => Object.fromEntries(names.filter(k => typeof h[k] === 'string').map(k => [k, h[k]]));
 function fail(code) { throw Object.assign(new Error('proxy rejected request'), { proxyCode: code }); }
@@ -73,6 +77,12 @@ export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allo
     if ((h.connection ?? '').split(',').some(k => !['close','keep-alive', ...(ws ? ['upgrade'] : [])].includes(k.trim().toLowerCase()) && k.trim())) fail(400);
     if ((ws || req.method === 'POST') && h.origin !== ext.origin) fail(403);
     const path = target(req.url);
+    const marker = postMarkers.get(path);
+    if (req.method === 'POST' && marker) {
+      // The native route rejects conflicting Fetch Metadata; don't erase that evidence on relay.
+      if (h['sec-fetch-site'] !== undefined && h['sec-fetch-site'] !== 'same-origin') fail(403);
+      if (req.headersDistinct[marker]?.length > 1) fail(400);
+    }
     if (ws && (req.method !== 'GET' || path !== '/api/remote.mux' || h.upgrade?.toLowerCase() !== 'websocket' || !/(?:^|,)\s*upgrade\s*(?:,|$)/i.test(h.connection ?? '') || h['sec-websocket-version'] !== '13' || !/^[A-Za-z0-9+/]{22}==$/.test(h['sec-websocket-key'] ?? ''))) fail(400);
     return path;
   }
@@ -107,6 +117,8 @@ export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allo
   }
   function upstreamOptions(req, s, cookie, path, ws) {
     const headers = ws ? pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'sec-websocket-protocol']) : pick(req.headers, requestFields);
+    const marker = postMarkers.get(path);
+    if (!ws && req.method === 'POST' && marker && req.headers[marker] === '1') headers[marker] = '1';
     if (ws) Object.assign(headers, {connection:'Upgrade', upgrade:'websocket'});
     if (req.headers.origin) headers.origin = up.origin;
     return { method:req.method, path, headers:{ ...headers, host:up.host, cookie }, signal:s.abort.signal, agent };
