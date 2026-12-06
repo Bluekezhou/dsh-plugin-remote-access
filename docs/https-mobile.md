@@ -8,12 +8,12 @@ Linux 需要 Python 3 和 OpenSSL。以运行 DSH 的系统账户在插件目录
 
 ```bash
 IP=172.21.80.197
-STATE="${DSH_VPN_LOGIN_DIR:-$HOME/.dsh/vpn-login}"
+STATE="${DSH_REMOTE_ACCESS_DIR:-$HOME/.dsh/remote-access}"   # 兼容旧变量 DSH_VPN_LOGIN_DIR
 python3 tools/issue-mobile-cert.py "$IP" "$STATE"
 openssl x509 -in "$STATE/https/mobile-ca.crt" -outform DER -out DSH-mobile-root.cer
 ```
 
-签发工具拒绝覆盖已有目录。它只在内存中使用一次 CA 签名私钥；落盘的是公开根、服务端证书和仅 DSH 账户可读的服务端私钥。服务端证书有效期 365 天。若已备好证书，不要重复生成。已有机构 CA 的环境也可以在 DSH 进程设置 `DSH_VPN_TLS_CERT=/absolute/chain.pem` 和 `DSH_VPN_TLS_KEY=/absolute/key.pem`，两项同时设置、优先于状态目录；证书要包含网关 IP SAN，密钥为无口令、属主正确、0600 的普通文件。
+签发工具拒绝覆盖已有目录。它只在内存中使用一次 CA 签名私钥；落盘的是公开根、服务端证书和仅 DSH 账户可读的服务端私钥。服务端证书有效期 365 天。若已备好证书，不要重复生成。已有机构 CA 的环境也可以在 DSH 进程设置 `DSH_REMOTE_ACCESS_TLS_CERT=/absolute/chain.pem` 和 `DSH_REMOTE_ACCESS_TLS_KEY=/absolute/key.pem`（兼容旧名 `DSH_VPN_TLS_CERT`/`DSH_VPN_TLS_KEY`），两项同时设置、优先于状态目录；证书要包含网关 IP SAN，密钥为无口令、属主正确、0600 的普通文件。
 
 加载新版网关（若插件管理器提示需重启，请重启当前 DSH 服务）。启用 HTTPS 后，同一端口不再接受 HTTP。远程访问设置中显示的新地址及二维码应为 `https://IP:7892`；原 HTTP 浏览器登录不能替代重新登录。
 

@@ -28,7 +28,7 @@
 
 「飞书会话」是可选的独立插件，不是远程登录的依赖。如果已经在「飞书会话」独立扫码绑定，远程登录可在第二因子设置中选用该绑定，输入机器人新发的验证码确认，无需重新扫码。反过来，已经验证的登录绑定，也可在「设置 → 飞书会话」中单独授权用于聊天。停用会话不会影响登录。
 
-默认状态位于 `~/.dsh/vpn-login`；密码使用 scrypt，设备凭证仅存摘要。TOTP 种子和飞书密钥需要可读，依靠主机账户与私有文件权限保护，不是加密保险库。重置密码或重新绑定因子会撤销全部设备。从网关登录后是同一工作区的 **owner**，不是受限访客。远程设备页不提供首次绑定和网关设置。
+默认状态位于 `~/.dsh/remote-access`（可用 `DSH_REMOTE_ACCESS_DIR` 覆盖；旧的 `DSH_VPN_LOGIN_DIR` 仍作为别名生效）；密码使用 scrypt，设备凭证仅存摘要。TOTP 种子和飞书密钥需要可读，依靠主机账户与私有文件权限保护，不是加密保险库。重置密码或重新绑定因子会撤销全部设备。从网关登录后是同一工作区的 **owner**，不是受限访客。远程设备页不提供首次绑定和网关设置。
 
 已验证的远程设备可在同源设置页测试工作区记忆模型。网关仅对精确的 `POST /api/auto-memory/settings` 转发浏览器实际提供的设置请求标记；不会代客户端补造标记或开放跨站访问。
 
@@ -36,4 +36,4 @@
 
 支持 DSH 0.2.2-rc.5。开发环境运行 `npm ci --ignore-scripts && npm test`；测试不使用实际用户凭证。旧的本机管理 CLI 保留用于故障恢复，日常操作不需要它。网页保存的启停配置优先于旧环境变量。
 
-仓库、源码目录和安装包均名为 `dsh-plugin-remote-access`；设置入口和网关分别使用独立标识 `dsh-remote-access-ui` 和 `dsh-remote-access-gateway`，不占用内建的 `remote-access`。改名不迁移认证目录，不改变权限；已有因子、设备和配置沿用原位置。仍支持 `DSH_VPN_LOGIN_DIR`、`DSH_VPN_LOGIN_HOST` 和 `DSH_VPN_LOGIN_PORT`。旧 profile 若仍以 `link:` 指向旧目录，须保留旧路径可用；不要卸载或停用正在提供访问控制的网关。待有独立访问控制和维护窗口后，再通过插件管理器切换来源。
+仓库、源码目录和安装包均名为 `dsh-plugin-remote-access`；设置入口和网关分别使用独立标识 `dsh-remote-access-ui` 和 `dsh-remote-access-gateway`，不占用内建的 `remote-access`。认证目录随包名一起迁移为 `~/.dsh/remote-access`（0.4.0 起），从旧目录整体移动即可，不改变权限，已有因子、设备和配置原样沿用。环境变量为 `DSH_REMOTE_ACCESS_DIR`、`DSH_REMOTE_ACCESS_HOST`、`DSH_REMOTE_ACCESS_PORT`、`DSH_REMOTE_ACCESS_TLS_CERT`、`DSH_REMOTE_ACCESS_TLS_KEY`；改名前的 `DSH_VPN_LOGIN_DIR`、`DSH_VPN_LOGIN_HOST`、`DSH_VPN_LOGIN_PORT`、`DSH_VPN_TLS_CERT`、`DSH_VPN_TLS_KEY` 仍作为别名被读取。旧 profile 若仍以 `link:` 指向旧目录，须保留旧路径可用；不要卸载或停用正在提供访问控制的网关。待有独立访问控制和维护窗口后，再通过插件管理器切换来源。

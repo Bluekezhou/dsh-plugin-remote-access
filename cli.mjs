@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { openAuth } from './auth.mjs';
 
-const usage=`本机管理（状态目录：DSH_VPN_LOGIN_DIR，默认 ~/.dsh/vpn-login）
+const usage=`本机管理（状态目录：DSH_REMOTE_ACCESS_DIR，默认 ~/.dsh/remote-access；兼容旧的 DSH_VPN_LOGIN_DIR）
 node cli.mjs password          设置或重置密码，撤销所有设备
 node cli.mjs totp-bind         显示密钥，输入验证器动态码确认绑定
 node cli.mjs feishu-bind       输入应用凭证和预绑定用户 open_id，私聊验证

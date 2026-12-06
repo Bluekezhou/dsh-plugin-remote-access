@@ -9,5 +9,6 @@ export async function apply(ctx){
   const handler=createAdmin({auth,control,connection,upstreamOrigin,listHosts:listPrivateAddresses});
   ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/_vpn-admin',handler}));
   ctx.on('webserver/index-inject',(table,peer)=>{const c=control.status();if(c.running && peer.principal.kind==='owner')table.push({kind:'global',name:'__DSH_PLUGIN_REMOTE_ACCESS_GATEWAY__',value:publicInfo(c.publicOrigin)});});
-  await control.restore(process.env.DSH_VPN_LOGIN_HOST?{host:process.env.DSH_VPN_LOGIN_HOST,port:process.env.DSH_VPN_LOGIN_PORT||7892}:undefined);
+  const env=process.env,fallbackHost=env.DSH_REMOTE_ACCESS_HOST||env.DSH_VPN_LOGIN_HOST;
+  await control.restore(fallbackHost?{host:fallbackHost,port:env.DSH_REMOTE_ACCESS_PORT||env.DSH_VPN_LOGIN_PORT||7892}:undefined);
 }

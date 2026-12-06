@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openAuth } from './auth.mjs';
+import { openAuth, defaultStateDir } from './auth.mjs';
 const password='correct horse battery staple',ip='192.0.2.5',bot={appId:'test',appSecret:'example',openId:'ou_private'};
 function fixture(t){const dir=mkdtempSync(join(tmpdir(),'vpn-auth-test-'));const x={time:1770000000000,messages:[]};x.opts={stateDir:dir,now:()=>x.time,sendFeishuMessage:async(...args)=>{x.messages.push(args);}};const a=openAuth(x.opts);x.a=a;x.begin=()=>a.beginLogin({password,ip});x.finish=(c,m,code,other={})=>a.finishLogin({challenge:c.challenge,method:m,ip,code,...other});x.bind=async()=>{await a.setPassword(password);await a.startFeishu(bot);a.confirmFeishu(x.messages.at(-1)[1]);};t.after(()=>{a.close();if(realpathSync(dir)===join(realpathSync(tmpdir()),dir.split('/').pop())&&dir.split('/').pop().startsWith('vpn-auth-test-'))rmSync(dir,{recursive:true,force:true});});return x;}
 function dynamic(secret,time){const bits=[...secret].map(c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));const index=Buffer.alloc(8);index.writeBigUInt64BE(BigInt(Math.floor(time/30000)));const mac=createHmac('sha1',key).update(index).digest();return String((mac.readUInt32BE(mac[19]&15)&0x7fffffff)%1000000).padStart(6,'0');}
@@ -17,4 +17,12 @@ test('recovery single use, challenge retry budget, rotation revokes existing dev
 test('independent devices, expiry and global revocation',async t=>{const x=fixture(t);await x.bind();const [a,b,c]=x.a.makeRecoveryCodes();const phone=x.finish(await x.begin(),'recovery',a);const desktop=x.finish(await x.begin(),'recovery',b,{remember:true});assert.equal(x.a.listDevices().length,2);assert.ok(x.a.revokeDevice(phone.id));assert.equal(x.a.session(phone.token),null);assert.ok(x.a.session(desktop.token));const short=x.finish(await x.begin(),'recovery',c);x.time+=12*3600000;assert.equal(x.a.session(short.token),null);assert.ok(x.a.session(desktop.token));x.a.revokeAll();assert.deepEqual(x.a.listDevices(),[]);});
 test('legacy device migration preserves sessions; lastSeen is throttled; cap does not consume recovery',async t=>{const x=fixture(t);await x.bind();const [a,b]=x.a.makeRecoveryCodes();const s=x.finish(await x.begin(),'recovery',a);const db=new DatabaseSync(join(x.opts.stateDir,'auth.sqlite'));try{db.exec('ALTER TABLE devices DROP COLUMN lastSeenAt');const migrated=openAuth(x.opts);try{assert.equal(migrated.session(s.token).lastSeenAt,x.time);x.time+=59999;assert.equal(migrated.session(s.token).lastSeenAt,x.time-59999);x.time++;assert.equal(migrated.session(s.token).lastSeenAt,x.time);const insert=db.prepare('INSERT INTO devices(k,id,label,createdAt,expiresAt,lastSeenAt) VALUES(?,?,?,?,?,?)');for(let i=0;i<31;i++)insert.run('key'+i,'id'+i,'existing',x.time,x.time+600000,x.time);const c=await x.begin();assert.throws(()=>x.finish(c,'recovery',b),{code:'device_limit',status:409});assert.ok(x.a.revokeDevice('id0'));assert.ok(x.finish(c,'recovery',b).token);assert.equal(x.a.listDevices().length,32);}finally{migrated.close();}}finally{db.close();}});
 test('CLI refuses to print TOTP enrollment or recovery secrets to pipes',t=>{const x=fixture(t);for(const cmd of ['totp-bind','recovery']){const r=spawnSync(process.execPath,[fileURLToPath(new URL('./cli.mjs',import.meta.url)),cmd],{encoding:'utf8',env:{...process.env,DSH_VPN_LOGIN_DIR:x.opts.stateDir}});assert.equal(r.status,1);assert.equal(r.stdout,'');}});
+test('state directory defaults to ~/.dsh/remote-access; DSH_REMOTE_ACCESS_DIR beats the legacy DSH_VPN_LOGIN_DIR',t=>{
+  const keys=['DSH_REMOTE_ACCESS_DIR','DSH_VPN_LOGIN_DIR'],saved=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+  t.after(()=>{for(const k of keys) saved[k]===undefined?delete process.env[k]:process.env[k]=saved[k];});
+  for(const k of keys)delete process.env[k];
+  assert.equal(defaultStateDir(),join(homedir(),'.dsh','remote-access'));
+  process.env.DSH_VPN_LOGIN_DIR='/legacy/vpn-login';assert.equal(defaultStateDir(),'/legacy/vpn-login');
+  process.env.DSH_REMOTE_ACCESS_DIR='/new/remote-access';assert.equal(defaultStateDir(),'/new/remote-access');
+});
 test('password limit persists across handles and clears after window',async t=>{const x=fixture(t);await x.bind();for(let i=0;i<10;i++)await assert.rejects(x.a.beginLogin({password:'incorrect',ip}),{code:'invalid_credentials'});const other=openAuth(x.opts);try{await assert.rejects(other.beginLogin({password,ip}),{code:'rate_limited'});}finally{other.close();}x.time+=60001;assert.ok((await x.begin()).challenge);});

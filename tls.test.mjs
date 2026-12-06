@@ -18,7 +18,8 @@ test('unset TLS preserves canonical HTTP including IPv6; half-config never does'
   const {root,cert} = temp(t);
   assert.deepEqual(gatewayTransport('fd00::1',80,{},root), {publicOrigin:'http://[fd00::1]',tlsOptions:null});
   assert.throws(() => gatewayTransport('not.an.ip',7892,{}), {code:'invalid_gateway_tls_address'});
-  assert.throws(() => gatewayTransport('127.0.0.1',7892,{DSH_VPN_TLS_CERT:''},root), {code:'incomplete_gateway_tls_config'});
+  assert.throws(() => gatewayTransport('127.0.0.1',7892,{DSH_REMOTE_ACCESS_TLS_CERT:''},root), {code:'incomplete_gateway_tls_config'});
+  assert.throws(() => gatewayTransport('127.0.0.1',7892,{DSH_VPN_TLS_CERT:''},root), {code:'incomplete_gateway_tls_config'}); // legacy alias keeps '' = set but incomplete
   writeFileSync(cert,'not a cert');
   assert.throws(() => gatewayTransport('127.0.0.1',7892,{},root), {code:'ENOENT'});
 });
@@ -42,7 +43,8 @@ test('public IP-SAN test fixture validates; HTTPS round-trip verifies trust with
   const {root,cert,key}=temp(t); writeFileSync(cert,fixture.cert); writeFileSync(key,fixture.key,{mode:0o600});
   const {publicOrigin,tlsOptions} = gatewayTransport('127.0.0.1',7892,{},root);
   assert.equal(publicOrigin,'https://127.0.0.1:7892'); assert.equal(tlsOptions.minVersion,'TLSv1.2');
-  assert.equal(gatewayTransport('::1',443,{DSH_VPN_TLS_CERT:cert,DSH_VPN_TLS_KEY:key}).publicOrigin,'https://[::1]');
+  assert.equal(gatewayTransport('::1',443,{DSH_REMOTE_ACCESS_TLS_CERT:cert,DSH_REMOTE_ACCESS_TLS_KEY:key}).publicOrigin,'https://[::1]');
+  assert.equal(gatewayTransport('::1',443,{DSH_VPN_TLS_CERT:cert,DSH_VPN_TLS_KEY:key}).publicOrigin,'https://[::1]'); // legacy alias
   assert.throws(()=>gatewayTransport('192.168.1.1',7892,{},root),{code:'gateway_tls_ip_mismatch'});
   const server=createTransportServer(tlsOptions,{requestTimeout:5000},(req,res)=>res.end(req.socket.encrypted?'encrypted':'plain'));
   server.listen(0,'127.0.0.1'); await once(server,'listening'); t.after(()=>new Promise(resolve=>server.close(resolve)));

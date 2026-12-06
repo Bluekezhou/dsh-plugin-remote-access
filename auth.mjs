@@ -9,7 +9,8 @@ const kdf = promisify(scrypt), secret = () => randomBytes(32).toString('base64ur
 const hash = s => createHash('sha256').update(s).digest('hex');
 const equal = (a,b) => typeof a === 'string' && typeof b === 'string' && timingSafeEqual(Buffer.from(hash(a),'hex'),Buffer.from(hash(b),'hex'));
 const min=60000, day=86400000, alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-export const defaultStateDir = () => resolve(process.env.DSH_VPN_LOGIN_DIR || join(homedir(),'.dsh','vpn-login'));
+// DSH_REMOTE_ACCESS_DIR wins; the pre-rename DSH_VPN_LOGIN_DIR stays honoured as an alias.
+export const defaultStateDir = () => resolve(process.env.DSH_REMOTE_ACCESS_DIR || process.env.DSH_VPN_LOGIN_DIR || join(homedir(),'.dsh','remote-access'));
 export class AuthError extends Error { constructor(code,status=401){ super(code); this.code=code; this.status=status; } }
 const fail=(code,status)=>{throw new AuthError(code,status)};
 function base32(buf){let v=0,n=0,s=''; for(const b of buf){v=(v<<8)|b;n+=8;while(n>=5){n-=5;s+=alphabet[(v>>>n)&31];}}if(n)s+=alphabet[(v<<(5-n))&31];return s;}

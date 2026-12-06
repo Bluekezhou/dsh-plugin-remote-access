@@ -26,7 +26,8 @@ export function gatewayTransport(host, port, env = process.env, stateDir = undef
   const family = isIP(host);
   if (!family || host.includes('%') || !/^\d+$/.test(String(port)) || +port < 1 || +port > 65535) fail('invalid_gateway_tls_address');
   const authority = `${family === 6 ? `[${host}]` : host}:${port}`;
-  let certPath = env.DSH_VPN_TLS_CERT, keyPath = env.DSH_VPN_TLS_KEY;
+  // DSH_REMOTE_ACCESS_TLS_* wins; DSH_VPN_TLS_* stays honoured. '' must stay "set but incomplete", hence ??.
+  let certPath = env.DSH_REMOTE_ACCESS_TLS_CERT ?? env.DSH_VPN_TLS_CERT, keyPath = env.DSH_REMOTE_ACCESS_TLS_KEY ?? env.DSH_VPN_TLS_KEY;
   if (certPath === undefined && keyPath === undefined && stateDir !== undefined) {
     const dir = join(stateDir, 'https');
     if (present(dir)) {
