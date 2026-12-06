@@ -5,5 +5,7 @@ node_modules/
 *.db
 *.log
 *.tgz
+# Per-instance export of ~/.dsh/remote-access/https/mobile-ca.crt for phone install; regenerate, don't commit.
+DSH-mobile-root.cer
 coverage/
 .DS_Store
