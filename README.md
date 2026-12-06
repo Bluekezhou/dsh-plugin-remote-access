@@ -30,6 +30,16 @@
 
 默认状态位于 `~/.dsh/remote-access`（可用 `DSH_REMOTE_ACCESS_DIR` 覆盖；旧的 `DSH_VPN_LOGIN_DIR` 仍作为别名生效）；密码使用 scrypt，设备凭证仅存摘要。TOTP 种子和飞书密钥需要可读，依靠主机账户与私有文件权限保护，不是加密保险库。重置密码或重新绑定因子会撤销全部设备。从网关登录后是同一工作区的 **owner**，不是受限访客。远程设备页不提供首次绑定和网关设置。
 
+### 用命令行绑定已有机器人（恢复同一个 App ID）
+
+扫码绑定走的是 PersonalAgent 注册，可能得到新的 App ID，旧机器人的菜单、事件订阅和已发布版本不会带过去。要恢复**同一个**机器人——例如状态目录被删除或迁移后飞书因子丢失——在 DSH 主机的交互式终端运行：
+
+```bash
+node ~/ai/dsh-plugins/dsh-plugin-remote-access/cli.mjs feishu-bind
+```
+
+命令会逐步说明每项从哪里取：App ID、App Secret 在开放平台该应用的「凭证与基础信息」；本人 `open_id` 按官方方式获取——在 [API 调试台](https://open.feishu.cn/api-explorer) 选择该应用，打开「发送消息」接口，在「查询参数」页签把 `user_id_type` 设为 `open_id`，点「快速复制 open_id」→ 选中本人 →「复制成员 ID」；或调用「通过手机号或邮箱获取用户 ID」（需 `contact:user.id:readonly`），`user_id_type=open_id`，返回的 `user_id` 即 open_id（见[官方说明](https://open.feishu.cn/document/faq/trouble-shooting/how-to-obtain-openid)）。格式不对会原地重问，Secret 不回显。随后机器人向你私聊发送 6 位绑定码（3 分钟有效），输入即完成。失败时按阶段说明原因：**飞书拒绝了应用凭据**（App ID/Secret 不配对或 Secret 已被重置，并附飞书返回的原因）；**无法访问飞书接口**（本机网络、代理或 DNS）；**机器人无法向你私聊发送消息**（`open_id` 不是该应用视角、未开启机器人能力或未发布、缺少 `im:message:send_as_bot` 权限、不在可用范围）。绑定完成后，到「设置 → 飞书会话」点「复用」恢复聊天；网页登录页发送飞书验证码失败时也会显示同样的提示，而不是笼统的「服务暂不可用」。其他本机管理命令见 `node cli.mjs help`。
+
 已验证的远程设备可在同源设置页测试工作区记忆模型。网关仅对精确的 `POST /api/auto-memory/settings` 转发浏览器实际提供的设置请求标记；不会代客户端补造标记或开放跨站访问。
 
 ## 开发与兼容

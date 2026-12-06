@@ -11,7 +11,7 @@
     if (state.nativeRemote && !approved) throw Error('请先确认保留旧远程入口的影响。');
     return {host, port:+port, ...(state.nativeRemote ? {allowNativeRemote:true} : {})};
   }
-  const messages = {invalid_code:'验证码不正确或已使用，请输入新码。',invalid_feishu_config:'飞书绑定服务配置异常，请联系管理员。',feishu_unavailable:'飞书暂时未能送达，请检查网络，稍后重新扫码。',password_requires_12_to_1024:'密码至少 12 个字符，最多 1024 字节。',bind_factor_first:'请先绑定一种验证方式。',rate_limited:'尝试过于频繁，请稍后重试。'};
+  const messages = {invalid_code:'验证码不正确或已使用，请输入新码。',invalid_feishu_config:'飞书绑定服务配置异常，请联系管理员。',feishu_unavailable:'飞书暂时未能送达，请检查网络，稍后重新扫码。',feishu_credentials_rejected:'飞书拒绝了应用凭据，请核对 App ID 与 App Secret 是否来自同一个应用、Secret 是否被重置。',feishu_message_rejected:'机器人无法向你私聊发送消息：请确认 open_id 是该应用视角的值，应用已开启机器人能力并发布版本。',password_requires_12_to_1024:'密码至少 12 个字符，最多 1024 字节。',bind_factor_first:'请先绑定一种验证方式。',rate_limited:'尝试过于频繁，请稍后重试。'};
   Object.assign(messages,{EADDRINUSE:'该 IP 的端口已被占用。请改用一个空闲端口后再启用。',EADDRNOTAVAIL:'所选地址当前不在主机上。请连接 VPN 并刷新网卡列表。',EACCES:'无权限监听此端口。请使用大于 1023 的空闲端口。',native_login_required:'原生 DSH 登录已失效，请通过原生入口重新登录。',password_required:'请先完成第一步，设置账户密码。',busy:'另一项设置正在保存，请稍后重试。',device_not_found:'该设备已下线，刷新状态即可。'});
   const friendly=code=>typeof code==='string' && Object.hasOwn(messages,code)?messages[code]:'';
   function hostLabel(interfaces,host){const name=interfaces.find(x=>x?.host===host)?.name;return name?`${host} · ${name}`:host;}

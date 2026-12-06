@@ -86,7 +86,9 @@ export function createGateway({auth,proxy,publicOrigin,tlsOptions=null}) {
       return reply(res,404);
     }catch(e){
       const status=[400,401,403,409,429,503].includes(e.status)?e.status:503;
-      const message=status===429?'尝试过于频繁，请稍后再试。':status===503?'验证服务暂不可用。':'验证失败，请检查输入或重新登录。';
+      // A refused Feishu delivery is not a transient outage: say what to fix.
+      const undeliverable=p===base+'/send'?{feishu_credentials_rejected:'绑定的飞书机器人凭据已失效，请在主机上重新运行 feishu-bind。',feishu_message_rejected:'飞书验证码未能发送：请确认机器人已发布且可向你私聊发送消息，或改用其他验证方式。'}[e.code]:undefined;
+      const message=undeliverable??(status===429?'尝试过于频繁，请稍后再试。':status===503?'验证服务暂不可用。':'验证失败，请检查输入或重新登录。');
       return html(res,status,step && p!==base+'/login'?factorPage({...step,message}):loginPage({message}));
     }
   }

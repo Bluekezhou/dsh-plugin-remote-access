@@ -18,9 +18,14 @@ function totp(key,step){const b=Buffer.alloc(8); b.writeBigUInt64BE(BigInt(step)
 function matchStep(t,code,now){const s=Math.floor(now/30000);for(const i of [s,s-1,s+1])if(i>=0 && i>t.last && equal(totp(t.key,i),code))return i;return null;}
 const otp=()=>String(randomInt(1000000)).padStart(6,'0');
 const derive=(pw,salt)=>kdf(pw,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+// Tell credentials Feishu rejected, an unreachable API, and a refused message
+// apart so the CLI and the settings page can say what to fix. The upstream
+// msg rides along as `detail` for the local CLI; the admin API still exposes
+// only the code.
+const upstreamDetail=data=>typeof data?.msg==='string'&&data.msg.trim().length>0&&data.msg.length<=200?data.msg.trim():undefined;
 async function sendBot({appId,appSecret,openId},code,purpose){
-  async function post(path,body,token){let data;try{const r=await fetch('https://open.feishu.cn/open-apis/'+path,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(8000),redirect:'error'});if(r.ok)data=await r.json();}catch{} if(!data || data.code!==0)fail('feishu_unavailable',503);return data;}
-  const r=await post('auth/v3/tenant_access_token/internal',{app_id:appId,app_secret:appSecret});if(!r.tenant_access_token)fail('feishu_unavailable',503);
+  async function post(path,body,token){let data;try{const r=await fetch('https://open.feishu.cn/open-apis/'+path,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(8000),redirect:'error'});data=await r.json();}catch{} if(!data||typeof data.code!=='number')fail('feishu_unavailable',503);if(data.code!==0)throw Object.assign(new AuthError(token?'feishu_message_rejected':'feishu_credentials_rejected',502),{detail:upstreamDetail(data)});return data;}
+  const r=await post('auth/v3/tenant_access_token/internal',{app_id:appId,app_secret:appSecret});if(!r.tenant_access_token)fail('feishu_credentials_rejected',502);
   await post('im/v1/messages?receive_id_type=open_id',{receive_id:openId,msg_type:'text',content:JSON.stringify({text:`DSH ${purpose==='bind'?'绑定飞书':'登录'}验证码：${code}（3 分钟有效）。请勿转发。`})},r.tenant_access_token);
 }
 export function openAuth({stateDir=defaultStateDir(),now=Date.now,sendFeishuMessage=sendBot}={}){
