@@ -6,7 +6,7 @@ import { openAuth } from './auth.mjs';
 const usage=`本机管理（状态目录：DSH_REMOTE_ACCESS_DIR，默认 ~/.dsh/remote-access；兼容旧的 DSH_VPN_LOGIN_DIR）
 node cli.mjs password          设置或重置密码，撤销所有设备
 node cli.mjs totp-bind         显示密钥，输入验证器动态码确认绑定
-node cli.mjs feishu-bind       （已移至网页）飞书验证方式改由 DSH 飞书机器人提供，请在原生入口的设置页绑定
+node cli.mjs feishu-bind       （已移至网页）飞书验证方式改由「飞书机器人」插件提供，请在原生入口的设置页绑定
 node cli.mjs recovery          生成或替换十个一次性恢复码
 node cli.mjs status            查看已绑定因子
 node cli.mjs devices           列出设备
@@ -24,7 +24,7 @@ async function prompt(label,hidden=false){
 // Feishu credentials now belong to dsh-plugin-feishu-bot (DSH credential store), which this
 // out-of-process CLI cannot reach. Binding happens in the native web settings instead.
 function feishuBind(){
-  throw Error('飞书验证方式已改由「DSH 飞书机器人」插件统一提供，命令行不再保存飞书凭据。\n请在 DSH 原生网页：设置 → 飞书机器人 扫码绑定机器人，再到 设置 → 远程访问 → 第二因子 点「通过 DSH 飞书机器人绑定」。');
+  throw Error('飞书验证方式已改由「飞书机器人」插件统一提供，命令行不再保存飞书凭据。\n请在 DSH 原生网页：设置 → 飞书机器人 扫码绑定机器人，再到 设置 → 远程访问 → 第二因子 点「通过飞书机器人绑定」。');
 }
 async function main(){
   if(!cmd||['help','--help','-h'].includes(cmd)){console.log(usage);return;}

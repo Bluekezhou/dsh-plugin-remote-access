@@ -11,7 +11,7 @@
     if (state.nativeRemote && !approved) throw Error('请先确认保留旧远程入口的影响。');
     return {host, port:+port, ...(state.nativeRemote ? {allowNativeRemote:true} : {})};
   }
-  const messages = {invalid_code:'验证码不正确或已使用，请输入新码。',invalid_feishu_config:'飞书绑定服务配置异常，请联系管理员。',feishu_unavailable:'飞书暂时未能送达，请检查网络后重试。',feishu_credentials_rejected:'飞书拒绝了机器人凭据，请在「设置 → 飞书机器人」重新扫码绑定。',feishu_message_rejected:'机器人无法向你私聊发送消息：请确认应用已开启机器人能力并发布版本。',password_requires_12_to_1024:'密码至少 12 个字符，最多 1024 字节。',bind_factor_first:'请先绑定一种验证方式。',rate_limited:'尝试过于频繁，请稍后重试。',feishu_bot_unavailable:'DSH 飞书机器人插件未启用或尚未绑定机器人，请先在「设置 → 飞书机器人」绑定。',feishu_binding_changed:'飞书机器人已换绑或解绑，请重新验证。',feishu_qr_expired:'本次验证已过期，请重新开始。'};
+  const messages = {invalid_code:'验证码不正确或已使用，请输入新码。',invalid_feishu_config:'飞书绑定服务配置异常，请联系管理员。',feishu_unavailable:'飞书暂时未能送达，请检查网络后重试。',feishu_credentials_rejected:'飞书拒绝了机器人凭据，请在「设置 → 飞书机器人」重新扫码绑定。',feishu_message_rejected:'机器人无法向你私聊发送消息：请确认应用已开启机器人能力并发布版本。',password_requires_12_to_1024:'密码至少 12 个字符，最多 1024 字节。',bind_factor_first:'请先绑定一种验证方式。',rate_limited:'尝试过于频繁，请稍后重试。',feishu_bot_unavailable:'「飞书机器人」插件未启用或尚未绑定机器人，请先在「设置 → 飞书机器人」绑定。',feishu_binding_changed:'飞书机器人已换绑或解绑，请重新验证。',feishu_qr_expired:'本次验证已过期，请重新开始。'};
   Object.assign(messages,{EADDRINUSE:'该 IP 的端口已被占用。请改用一个空闲端口后再启用。',EADDRNOTAVAIL:'所选地址当前不在主机上。请连接 VPN 并刷新网卡列表。',EACCES:'无权限监听此端口。请使用大于 1023 的空闲端口。',native_login_required:'原生 DSH 登录已失效，请通过原生入口重新登录。',password_required:'请先完成第一步，设置账户密码。',busy:'另一项设置正在保存，请稍后重试。',device_not_found:'该设备已下线，刷新状态即可。'});
   const friendly=code=>typeof code==='string' && Object.hasOwn(messages,code)?messages[code]:'';
   function hostLabel(interfaces,host){const name=interfaces.find(x=>x?.host===host)?.name;return name?`${host} · ${name}`:host;}
@@ -104,7 +104,7 @@
       useEffect(()=>{if(!secret)return;const t=setTimeout(()=>{setSecret(null);notice('私密信息已从页面清除。');},4*60000);return ()=>clearTimeout(t);},[secret]);
       const submit=(label,fn,...children)=>h('form',{onSubmit:e=>{e.preventDefault();if(lock.current)return;const data=new FormData(e.currentTarget);fail('');try{fn(Object.fromEntries(data));}catch(err){fail(err.message);}}},...children,h('button',{type:'submit'},label));
       const step=(n,title,done,...children)=>h('details',{className:'vpn-step',key:`${n}:${focus}:${pending}`,open:focus===n || (n===2 && !!pending)},h('summary',null,`${n}. ${title} · ${done?'已完成':'待配置'}`),...children);
-      const common=h(Fragment,null,h('style',null,typography),h('h2',null,'DSH 远程访问'));
+      const common=h(Fragment,null,h('style',null,typography),h('h2',null,'远程访问'));
       if(remote)return h('section',{className:'vpn-admin'},common,h('p',null,'当前通过远程网关访问。账户、验证方式和网关只能在 DSH 原生入口管理。'),h('a',{href:'/_vpn/devices'},'管理我的登录设备'));
       const feedback=h('div',null,h('p',{role:'status','aria-live':'polite'},busy?'正在处理…':message),error&&h('p',{className:'vpn-notice',role:'alert'},error));
       if(!state)return h('section',{className:'vpn-admin'},common,feedback,!busy&&button('重新读取状态',()=>run()));
@@ -123,10 +123,10 @@
             pending!=='totp'&&button('使用验证器绑定',()=>run('totp-start',{},extra=>{setSecret(extra);setPending('totp');notice('请扫码或手工输入密钥，再输入动态码。');})),
             pending==='totp'&&h('div',null,h('p',null,'请在私人屏幕上使用验证器扫码。勿截图分享。'),qr(secret?.qr,'添加验证器账户的私密二维码'),secret?.secret&&h('details',null,h('summary',null,'显示手工输入密钥'),h('code',{translate:'no'},secret.secret)),submit('确认绑定验证器',f=>confirmBind('totp',f),code()),button('取消绑定并清除显示',clear)),
             h('h3',null,`飞书私聊验证码 · ${bound('feishu')}`),
-            state.feishu?.via==='legacy'&&h('p',{className:'vpn-notice'},'当前飞书验证方式仍使用旧版自带的机器人凭据。建议改为通过 DSH 飞书机器人验证，完成后旧凭据会被替换。'),
+            state.feishu?.via==='legacy'&&h('p',{className:'vpn-notice'},'当前飞书验证方式仍使用旧版自带的机器人凭据。建议改为通过飞书机器人验证，完成后旧凭据会被替换。'),
             state.feishu?.stale&&h('p',{className:'vpn-notice',role:'alert'},'飞书机器人已换绑或解绑，现有飞书验证方式无法发送验证码，请重新验证。'),
-            !state.feishuBot?h('p',null,'请先在「设置 → 飞书机器人」扫码绑定机器人，再回到这里验证。'):!scan?h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start();}},scanBusy?'正在处理…':`${state.feishu?'重新':''}通过 DSH 飞书机器人绑定（${state.feishuBot.appId}）`):h('div',null,
-               h('p',{role:'status'},'验证码已发至 DSH 飞书机器人的私聊。请在本页面输入验证码。'),h('p',null,`本次验证截止：${stamp(scan.expiresAt)}`),
+            !state.feishuBot?h('p',null,'请先在「设置 → 飞书机器人」扫码绑定机器人，再回到这里验证。'):!scan?h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start();}},scanBusy?'正在处理…':`${state.feishu?'重新':''}通过飞书机器人绑定（${state.feishuBot.appId}）`):h('div',null,
+               h('p',{role:'status'},'验证码已发至飞书机器人的私聊。请在本页面输入验证码。'),h('p',null,`本次验证截止：${stamp(scan.expiresAt)}`),
                submit('确认绑定飞书',async({code})=>{if(!confirmAction('确认绑定后，所有远程设备需要重新登录。继续吗？'))return;setBusy('confirm');try{const s=await binding.current?.confirm(code);if(s){update(s);notice('飞书验证方式已绑定。');}}catch(e){fail(e.message);}finally{setBusy('');}},code()),
                button('取消本次验证',()=>{binding.current?.cancel();notice('已取消本次验证。');})))),
           step(3,'VPN 网关',state.enabled,h('p',null,'仅为本人设备启用。请选择主机的 VPN 网卡（例如 tun0、tailscale0），而非客户端地址。HTTP 入口依赖 VPN 保护传输。'),state.lastError&&h('p',{role:'alert'},state.lastError),
