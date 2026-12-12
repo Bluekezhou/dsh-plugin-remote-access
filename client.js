@@ -11,7 +11,7 @@
     if (state.nativeRemote && !approved) throw Error('请先确认保留旧远程入口的影响。');
     return {host, port:+port, ...(state.nativeRemote ? {allowNativeRemote:true} : {})};
   }
-  const messages = {invalid_code:'验证码不正确或已使用，请输入新码。',invalid_feishu_config:'飞书绑定服务配置异常，请联系管理员。',feishu_unavailable:'飞书暂时未能送达，请检查网络，稍后重新扫码。',feishu_credentials_rejected:'飞书拒绝了应用凭据，请核对 App ID 与 App Secret 是否来自同一个应用、Secret 是否被重置。',feishu_message_rejected:'机器人无法向你私聊发送消息：请确认 open_id 是该应用视角的值，应用已开启机器人能力并发布版本。',password_requires_12_to_1024:'密码至少 12 个字符，最多 1024 字节。',bind_factor_first:'请先绑定一种验证方式。',rate_limited:'尝试过于频繁，请稍后重试。'};
+  const messages = {invalid_code:'验证码不正确或已使用，请输入新码。',invalid_feishu_config:'飞书绑定服务配置异常，请联系管理员。',feishu_unavailable:'飞书暂时未能送达，请检查网络后重试。',feishu_credentials_rejected:'飞书拒绝了机器人凭据，请在「设置 → 飞书机器人」重新扫码绑定。',feishu_message_rejected:'机器人无法向你私聊发送消息：请确认应用已开启机器人能力并发布版本。',password_requires_12_to_1024:'密码至少 12 个字符，最多 1024 字节。',bind_factor_first:'请先绑定一种验证方式。',rate_limited:'尝试过于频繁，请稍后重试。',feishu_bot_unavailable:'DSH 飞书机器人插件未启用或尚未绑定机器人，请先在「设置 → 飞书机器人」绑定。',feishu_binding_changed:'飞书机器人已换绑或解绑，请重新验证。',feishu_qr_expired:'本次验证已过期，请重新开始。'};
   Object.assign(messages,{EADDRINUSE:'该 IP 的端口已被占用。请改用一个空闲端口后再启用。',EADDRNOTAVAIL:'所选地址当前不在主机上。请连接 VPN 并刷新网卡列表。',EACCES:'无权限监听此端口。请使用大于 1023 的空闲端口。',native_login_required:'原生 DSH 登录已失效，请通过原生入口重新登录。',password_required:'请先完成第一步，设置账户密码。',busy:'另一项设置正在保存，请稍后重试。',device_not_found:'该设备已下线，刷新状态即可。'});
   const friendly=code=>typeof code==='string' && Object.hasOwn(messages,code)?messages[code]:'';
   function hostLabel(interfaces,host){const name=interfaces.find(x=>x?.host===host)?.name;return name?`${host} · ${name}`:host;}
@@ -26,42 +26,32 @@
     // Never retain the raw response, put enrollment secrets in persistent state, or accept remote QR image URLs.
     const {passwordSet,enabled,nativeRemote,methods,devices,hosts,port}=data;
     let flowExtra=null;
-    if(action==='feishu-from-session-start'){
+    if(action==='feishu-bot-start'){
       const {phase,expiresAt,bindingId}=data.extra||{};if(phase!=='confirm'||!Number.isSafeInteger(expiresAt)||typeof bindingId!=='string'||!bindingId||bindingId.length>512)throw Error('未取得有效的飞书确认信息。');
       flowExtra={phase,expiresAt,bindingId};
-    }else if(action==='feishu-qr-start'){
-      const {qr,expiresAt,bindingId}=data.extra||{};
-      if(!qrImage(qr)||!Number.isSafeInteger(expiresAt)||typeof bindingId!=='string'||!bindingId||bindingId.length>512)throw Error('未取得有效的私密二维码，请重新绑定。');
-      flowExtra={qr,expiresAt,bindingId};
-    }else if(action==='feishu-qr-poll'){
-      if(!['pending','confirm'].includes(data.extra?.phase))throw Error('扫码状态异常，请重新绑定。');flowExtra={phase:data.extra.phase};
     }
-    return {state:{passwordSet,canReuseSessionFeishu:data.canReuseSessionFeishu===true,enabled:!!enabled,nativeRemote:!!nativeRemote,methods,devices,hosts,port,interfaces:Array.isArray(data.interfaces)?data.interfaces:[],lastError:data.lastError?(friendly(data.lastError) || '网关未能启动。请检查所选网卡和端口后重试。'):'',origin:safeOrigin(data.origin),qr:qrImage(data.qr)},
+    const bot=data.feishuBot&&typeof data.feishuBot.appId==='string'?{appId:String(data.feishuBot.appId)}:null,fs=data.feishu&&['feishu-bot','legacy'].includes(data.feishu.via)?{via:data.feishu.via,stale:data.feishu.stale===true}:null;
+    return {state:{passwordSet,feishuBot:bot,feishu:fs,enabled:!!enabled,nativeRemote:!!nativeRemote,methods,devices,hosts,port,interfaces:Array.isArray(data.interfaces)?data.interfaces:[],lastError:data.lastError?(friendly(data.lastError) || '网关未能启动。请检查所选网卡和端口后重试。'):'',origin:safeOrigin(data.origin),qr:qrImage(data.qr)},
       extra:action==='totp-start'?{qr:qrImage(data.extra?.qr),secret:data.extra?.secret}:action==='recovery'?{codes:data.extra?.codes}:flowExtra};
   }
   // Per mounted panel, never shared with another tab. Only a start response supplies an ID.
   function bindingFlow({rpc,paint,problem,active,visible,now=Date.now,timer=setTimeout,untimer=clearTimeout}) {
-    let entry=null, chain=Promise.resolve(), job, expiry, starting=false, disposed=false;
+    let entry=null, chain=Promise.resolve(), expiry, starting=false, disposed=false;
     const queue=fn=>{const p=chain.then(fn);chain=p.catch(()=>{});return p;};
-    const show=e=>{if(!disposed)paint(e?{phase:e.phase,qr:e.qr,expiresAt:e.expiresAt}:null);};
-    const reset=()=>{untimer(job);untimer(expiry);entry=null;show(null);};
+    const show=e=>{if(!disposed)paint(e?{phase:e.phase,expiresAt:e.expiresAt}:null);};
+    const reset=()=>{untimer(expiry);entry=null;show(null);};
     function cancel(reason=''){const e=entry;if(!e)return Promise.resolve();reset();if(reason&&!disposed)problem(reason);
-      return queue(()=>rpc('feishu-qr-cancel',{bindingId:e.bindingId})).catch(()=>{}).finally(()=>active(false));}
-    function schedule(){untimer(job);const e=entry;if(!e)return;if(e.expiresAt<=now()){cancel('本次绑定已过期，请重新扫码。');return;}
-      if(!visible()||e.phase!=='pending'||e.polling)return;
-      job=timer(()=>{if(entry!==e||!visible()||e.polling)return;e.polling=true;
-        queue(async()=>{if(entry!==e||!visible())return;const {extra}=await rpc('feishu-qr-poll',{bindingId:e.bindingId});if(entry!==e)return;
-          if(extra.phase==='confirm'){e.phase='confirm';e.qr='';show(e);}
-        }).catch(err=>{if(entry===e)cancel(err.message||'无法查询扫码状态，请重试。');}).finally(()=>{e.polling=false;if(entry===e)schedule();});},2000);
-    }
+      return queue(()=>rpc('feishu-cancel',{bindingId:e.bindingId})).catch(()=>{}).finally(()=>active(false));}
+    // The bot sends the code at start, so there is nothing to poll: only the deadline is watched.
+    function schedule(){const e=entry;if(e&&e.expiresAt<=now())cancel('本次验证已过期，请重新开始。');}
     return {schedule,cancel,
-      async start(reuse=false){if(disposed||entry||starting)return;starting=true;active(true);
-        try{const {extra}=await queue(()=>rpc(reuse?'feishu-from-session-start':'feishu-qr-start',{}));entry={...extra,phase:reuse?'confirm':'pending'};
-          if(disposed){await cancel();return;}show(entry);expiry=timer(()=>cancel('本次绑定已过期，请重新扫码。'),Math.max(0,entry.expiresAt-now()));schedule();
+      async start(){if(disposed||entry||starting)return;starting=true;active(true);
+        try{const {extra}=await queue(()=>rpc('feishu-bot-start',{}));entry={...extra,phase:'confirm'};
+          if(disposed){await cancel();return;}show(entry);expiry=timer(()=>cancel('本次验证已过期，请重新开始。'),Math.max(0,entry.expiresAt-now()));schedule();
         }catch(e){if(!disposed)problem(e.message);active(false);}finally{starting=false;}},
-      async confirm(code){const e=entry;if(!e||e.phase!=='confirm'||e.saving||disposed)return;if(e.expiresAt<=now()){await cancel('本次绑定已过期，请重新扫码。');return;}e.saving=true;
+      async confirm(code){const e=entry;if(!e||e.phase!=='confirm'||e.saving||disposed)return;if(e.expiresAt<=now()){await cancel('本次验证已过期，请重新开始。');return;}e.saving=true;
         try{const r=await queue(()=>rpc('feishu-confirm',{bindingId:e.bindingId,code}));if(entry!==e||disposed)return;reset();active(false);return r.state;}finally{e.saving=false;}},
-      dispose(){disposed=true;untimer(job);untimer(expiry);return cancel();}
+      dispose(){disposed=true;untimer(expiry);return cancel();}
     };
   }
   const gatewayAt=(location,info)=>!!info?.origin && location.origin===info.origin;
@@ -132,11 +122,13 @@
             h('h3',null,`验证器动态码 · ${bound('totp')}`),
             pending!=='totp'&&button('使用验证器绑定',()=>run('totp-start',{},extra=>{setSecret(extra);setPending('totp');notice('请扫码或手工输入密钥，再输入动态码。');})),
             pending==='totp'&&h('div',null,h('p',null,'请在私人屏幕上使用验证器扫码。勿截图分享。'),qr(secret?.qr,'添加验证器账户的私密二维码'),secret?.secret&&h('details',null,h('summary',null,'显示手工输入密钥'),h('code',{translate:'no'},secret.secret)),submit('确认绑定验证器',f=>confirmBind('totp',f),code()),button('取消绑定并清除显示',clear)),
-            h('h3',null,`飞书私聊验证码 · ${bound('feishu')}`),!scan&&state.canReuseSessionFeishu&&h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start(true);}},'使用飞书会话绑定（验证收件人）'),!scan?h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start();}},scanBusy?'正在处理…':'飞书扫码绑定'):h('div',null,
-               h('p',{role:'status'},scan.phase==='pending'?'请用本人的飞书扫码，保留此页面。':'验证码已发至扫码账号的飞书私聊。请在本页面输入验证码。'),
-               scan.phase==='pending'&&qr(scan.qr,'使用飞书扫描此码以绑定账号，请勿分享'),h('p',null,`本次绑定截止：${stamp(scan.expiresAt)}`),
-               scan.phase==='confirm'&&submit('确认绑定飞书',async({code})=>{if(!confirmAction('确认绑定后，所有远程设备需要重新登录。继续吗？'))return;setBusy('confirm');try{const s=await binding.current?.confirm(code);if(s){update(s);notice('飞书账号已绑定。');}}catch(e){fail(e.message);}finally{setBusy('');}},code()),
-               button('取消本次绑定',()=>{binding.current?.cancel();notice('已取消本次绑定。');})))),
+            h('h3',null,`飞书私聊验证码 · ${bound('feishu')}`),
+            state.feishu?.via==='legacy'&&h('p',{className:'vpn-notice'},'当前飞书验证方式仍使用旧版自带的机器人凭据。建议改为通过 DSH 飞书机器人验证，完成后旧凭据会被替换。'),
+            state.feishu?.stale&&h('p',{className:'vpn-notice',role:'alert'},'飞书机器人已换绑或解绑，现有飞书验证方式无法发送验证码，请重新验证。'),
+            !state.feishuBot?h('p',null,'请先在「设置 → 飞书机器人」扫码绑定机器人，再回到这里验证。'):!scan?h('button',{type:'button',disabled:scanBusy||!!busy,onClick:()=>{if(lock.current||reserved.current)return;clear();fail('');notice('');binding.current?.start();}},scanBusy?'正在处理…':`${state.feishu?'重新':''}通过 DSH 飞书机器人绑定（${state.feishuBot.appId}）`):h('div',null,
+               h('p',{role:'status'},'验证码已发至 DSH 飞书机器人的私聊。请在本页面输入验证码。'),h('p',null,`本次验证截止：${stamp(scan.expiresAt)}`),
+               submit('确认绑定飞书',async({code})=>{if(!confirmAction('确认绑定后，所有远程设备需要重新登录。继续吗？'))return;setBusy('confirm');try{const s=await binding.current?.confirm(code);if(s){update(s);notice('飞书验证方式已绑定。');}}catch(e){fail(e.message);}finally{setBusy('');}},code()),
+               button('取消本次验证',()=>{binding.current?.cancel();notice('已取消本次验证。');})))),
           step(3,'VPN 网关',state.enabled,h('p',null,'仅为本人设备启用。请选择主机的 VPN 网卡（例如 tun0、tailscale0），而非客户端地址。HTTP 入口依赖 VPN 保护传输。'),state.lastError&&h('p',{role:'alert'},state.lastError),
             state.enabled?h('div',null,showEntry&&h('p',null,h('a',{href:state.origin,rel:'noreferrer'},state.origin)),qr(state.qr,'网关访问地址二维码（不含凭证）'),state.nativeRemote&&h('p',{className:'vpn-notice'},'旧远程原生入口仍可凭原生凭证访问，不强制二次验证。'),button('停用网关',()=>{if(confirmAction('停用后，远程设备将无法通过此网关访问。继续吗？'))run('disable');})):
             focus<3?h('p',null,'请先完成密码和第二因子设置。'):!hosts.length?h('p',null,'未发现可用的私有 IP。请连接主机 VPN 网卡，再刷新状态。'):

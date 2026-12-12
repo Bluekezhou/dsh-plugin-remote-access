@@ -58,32 +58,29 @@ test('失效状态和服务端错误不会泄漏响应中的私密文本',async(
  await assert.rejects(request(async()=>response({error:'invalid_code'},401),undefined,'totp-confirm'),/验证码/);
 });
 
-test('复用会话绑定从私聊验证码开始，不会重新发起扫码，也不直接绑定第二因子',async()=>{
+test('飞书因子通过 DSH 飞书机器人验证：从私聊验证码开始，状态不含凭据',async()=>{
  const startExtra={phase:'confirm',bindingId:'owner-only',expiresAt:10000};
- const initial=await request(async()=>response({...fixture,canReuseSessionFeishu:true,extra:startExtra}),null,'feishu-from-session-start');
- assert.equal(initial.state.canReuseSessionFeishu,true);assert.deepEqual(plain(initial.extra),startExtra);
- const a=simulate(action=>action==='feishu-from-session-start'?initial:{state:fixture});await a.flow.start(true);assert.equal(a.screens.at(-1).phase,'confirm');assert.equal(a.calls.length,1);await a.tick(2000);assert.equal(a.calls.length,1);await a.flow.confirm('123456');assert.deepEqual(a.calls.at(-1),['feishu-confirm',{bindingId:'owner-only',code:'123456'}]);
+ const initial=await request(async()=>response({...fixture,feishuBot:{state:'ok',appId:'cli_x',appSecret:'discard'},feishu:{via:'legacy',appSecret:'discard'},extra:startExtra}),null,'feishu-bot-start');
+ assert.deepEqual(plain(initial.state.feishuBot),{appId:'cli_x'});assert.deepEqual(plain(initial.state.feishu),{via:'legacy',stale:false});assert.deepEqual(plain(initial.extra),startExtra);
+ await assert.rejects(request(async()=>response({...fixture,extra:{phase:'pending',bindingId:'x',expiresAt:1}}),null,'feishu-bot-start'),/确认信息/);
+ const a=simulate(action=>action==='feishu-bot-start'?initial:{state:fixture});await a.flow.start();assert.equal(a.screens.at(-1).phase,'confirm');assert.ok(!JSON.stringify(a.screens).includes('owner-only'));
+ await a.tick(2000);assert.equal(a.calls.length,1,'nothing to poll');await a.flow.confirm('123456');assert.deepEqual(a.calls.at(-1),['feishu-confirm',{bindingId:'owner-only',code:'123456'}]);
+ await a.flow.confirm('123456');assert.equal(a.calls.length,2,'one-shot');
 });
 const turn=()=>new Promise(r=>setImmediate(r));
 function simulate(handler){let time=1000,visible=true,next=0;const tasks=new Map(),calls=[],screens=[],problems=[];
  const flow=mod.exports.bindingFlow({rpc:async(a,f)=>{calls.push([a,plain(f)]);return handler(a,f);},paint:v=>screens.push(v),problem:v=>problems.push(v),active:()=>{},visible:()=>visible,now:()=>time,timer:(fn,ms)=>{tasks.set(++next,{fn,at:time+ms});return next;},untimer:k=>tasks.delete(k)});
  return {flow,calls,screens,problems,hide:v=>{visible=!v;flow.schedule();},tick:async(ms)=>{time+=ms;for(const [k,v] of [...tasks])if(tasks.has(k)&&v.at<=time){tasks.delete(k);v.fn();}await turn();}};}
-const seed={extra:{bindingId:'private-instance',qr:'data:image/png;base64,AAAA',expiresAt:12000}};
-test('只有发起面板且已收到私聊确认阶段才发送 confirm；状态不含 bindingId',async()=>{
- const a=simulate(action=>action==='feishu-qr-start'?seed:action==='feishu-qr-poll'?{extra:{phase:'confirm'}}:{state:fixture});
- const b=simulate(()=>{throw Error('unexpected');});await a.flow.start();await a.flow.confirm('123456');await b.flow.confirm('123456');assert.equal(b.calls.length,0);assert.equal(a.calls.length,1);
- await a.tick(2000);assert.equal(a.screens.at(-1).phase,'confirm');assert.equal(a.screens.at(-1).qr,'');assert.ok(!JSON.stringify(a.screens).includes('private-instance'));assert.deepEqual(await a.flow.confirm('123456'),fixture);
- assert.deepEqual(a.calls.at(-1),['feishu-confirm',{bindingId:'private-instance',code:'123456'}]);await a.flow.confirm('123456');assert.equal(a.calls.length,3);
+const seed={extra:{phase:'confirm',bindingId:'private-instance',expiresAt:12000}};
+test('只有发起面板才能 confirm；过期清除并取消',async()=>{
+ const b=simulate(()=>{throw Error('unexpected');});await b.flow.confirm('123456');assert.equal(b.calls.length,0);
+ const a=simulate(action=>action==='feishu-bot-start'?seed:{});await a.flow.start();await a.tick(11001);assert.equal(a.screens.at(-1),null);assert.equal(a.calls.at(-1)[0],'feishu-cancel');assert.match(a.problems.at(-1),/过期/);
 });
-test('隐藏暂停、恢复后轮询、过期清除并取消',async()=>{
- const a=simulate(action=>action==='feishu-qr-start'?seed:{extra:{phase:'pending'}});await a.flow.start();a.hide(true);await a.tick(3000);assert.equal(a.calls.length,1);a.hide(false);await a.tick(2000);assert.equal(a.calls.length,2);a.hide(true);await a.tick(10000);assert.equal(a.screens.at(-1),null);assert.equal(a.calls.at(-1)[0],'feishu-qr-cancel');assert.match(a.problems.at(-1),/过期/);
+test('卸载后迟到的启动回执只触发取消',async()=>{
+ let resolve;const a=simulate(action=>action==='feishu-bot-start'?new Promise(r=>{resolve=r;}):{});const done=a.flow.start();await turn();await a.flow.dispose();resolve(seed);await done;assert.equal(a.screens.length,0);assert.equal(a.calls.at(-1)[0],'feishu-cancel');
 });
-test('在途轮询串行取消；迟到的 confirm 状态不能复活面板',async()=>{
- let resolve;const blocked=new Promise(r=>{resolve=r;});const a=simulate(action=>action==='feishu-qr-start'?seed:action==='feishu-qr-poll'?blocked:{});await a.flow.start();await a.tick(2000);await a.tick(5000);assert.equal(a.calls.length,2);const done=a.flow.cancel();assert.equal(a.screens.at(-1),null);assert.equal(a.calls.length,2);resolve({extra:{phase:'confirm'}});await done;await a.flow.confirm('123456');assert.deepEqual(a.calls.map(x=>x[0]),['feishu-qr-start','feishu-qr-poll','feishu-qr-cancel']);
-});
-test('卸载后迟到的启动回执只触发取消，二维码不显示',async()=>{
- let resolve;const a=simulate(action=>action==='feishu-qr-start'?new Promise(r=>{resolve=r;}):{});const done=a.flow.start();await turn();await a.flow.dispose();resolve(seed);await done;assert.equal(a.screens.length,0);assert.equal(a.calls.at(-1)[0],'feishu-qr-cancel');
-});
-test('不能从 GET 恢复绑定凭证；拒绝外部 QR 图片与非法轮询阶段',async()=>{
- const f=extra=>async()=>response({...fixture,extra});assert.equal((await request(f(seed.extra))).extra,null);await assert.rejects(request(f({...seed.extra,qr:'https://bad.invalid/image'}),null,'feishu-qr-start'),/二维码/);await assert.rejects(request(f({phase:'x'}),null,'feishu-qr-poll'),/状态/);
+test('不能从 GET 恢复绑定信息；机器人错误给出可操作的提示',async()=>{
+ assert.equal((await request(async()=>response({...fixture,extra:seed.extra}))).extra,null);
+ await assert.rejects(request(async()=>response({error:'feishu_bot_unavailable'},503),null,'feishu-bot-start'),/飞书机器人/);
+ await assert.rejects(request(async()=>response({error:'feishu_binding_changed'},409),null,'feishu-confirm'),/换绑/);
 });

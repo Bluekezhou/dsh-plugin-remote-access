@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-remote-access",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "VPN-only two-factor sign-in for a personal DSH web instance",
@@ -17,7 +17,6 @@
     "./gateway/locale/*.json": "./locale/*.json",
     "./gateway/icon": "./icon.svg",
     "./client": "./client.js",
-    "./session-binding": "./session-binding.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
@@ -31,8 +30,6 @@
     "index.js",
     "gateway.js",
     "admin.mjs",
-    "feishu-qr.mjs",
-    "session-binding.mjs",
     "gateway-qr.js",
     "control.mjs",
     "client.js",

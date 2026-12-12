@@ -16,12 +16,13 @@ import {openAuth} from './auth.mjs';
  });
  test('actual HTTP forms and SQLite; password alone denied, origin enforced, device revocation isolated',async t=>{
    const root=realpathSync(tmpdir()),dir=mkdtempSync(join(root,'dsh-gateway-test-'));let delivered;
-   const auth=openAuth({stateDir:dir,sendFeishuMessage:async(_,code)=>{delivered=code;}});const seen=new Set();const publicOrigin='http://127.0.0.1:17892';
+   let nonceCode;const bot={status:()=>({state:'ok',appId:'cli_fixture',fingerprint:'fp'}),async beginVerification(){nonceCode=String(Math.floor(100000+Math.random()*899999));delivered=nonceCode;return {nonce:'n',expiresAt:Date.now()+180000,fingerprint:'fp'};},verify:(n,c)=>n==='n'&&c===nonceCode?{fingerprint:'fp',appId:'cli_fixture',openId:'ou_self'}:null,async sendOwnerText(text,_u,{expectFingerprint}){assert.equal(expectFingerprint,'fp');delivered=text.match(/\d{6}/)[0];}};
+   const auth=openAuth({stateDir:dir,feishuBot:()=>bot});const seen=new Set();const publicOrigin='http://127.0.0.1:17892';
    const gw=createGateway({auth,publicOrigin,proxy:{http(req,res,id){seen.add(id);res.end('DSH');},revoke(id){seen.delete(id);},close(){}}});
    t.after(()=>{gw.close();auth.close();if(dirname(realpathSync(dir))===root && basename(dir).startsWith('dsh-gateway-test-'))rmSync(dir,{recursive:true});});
    gw.server.listen(0,'127.0.0.1');await once(gw.server,'listening');const url='http://127.0.0.1:'+gw.server.address().port;
    const call=(path,{body,cookie='',origin=publicOrigin,headers={}}={})=>new Promise((resolve,reject)=>{const r=http.request(url+path,{method:body?'POST':'GET',headers:{host:new URL(publicOrigin).host,origin,cookie,...headers,'content-type':'application/x-www-form-urlencoded'}},async res=>{const chunks=[];for await (const b of res)chunks.push(b);resolve({status:res.statusCode,headers:{location:res.headers.location,getSetCookie:()=>res.headers['set-cookie']},text:()=>Buffer.concat(chunks).toString()});});r.on('error',reject);r.end(body?new URLSearchParams(body).toString():undefined);});
-   await auth.setPassword('only-for-this-test');await auth.startFeishu({appId:'fixture',appSecret:'fixture',openId:'ou_self'});auth.confirmFeishu(delivered);
+   await auth.setPassword('only-for-this-test');const {nonce}=await auth.startBotFeishu();auth.confirmBotFeishu(nonce,delivered);
    assert.equal((await call('/api')).status,401);assert.equal((await call('/_vpn/login',{body:{password:'only-for-this-test'},origin:'http://other.invalid'})).status,403);
    async function login(label,method,code){const r=await call('/_vpn/login',{body:{password:'only-for-this-test'}});assert.equal(r.status,200);const ch=r.headers.getSetCookie()[0].split(';')[0];assert.equal((await call('/api',{cookie:ch})).status,401);if(method==='feishu'){const sent=await call('/_vpn/send',{body:{},cookie:ch});assert.equal(sent.status,200);code=delivered;}
    const result=await call('/_vpn/verify',{body:{method,code,label,remember:'1'},cookie:ch});assert.equal(result.status,303);return result.headers.getSetCookie().find(x=>x.startsWith('dsh_vpn_sid=')).split(';')[0];}
