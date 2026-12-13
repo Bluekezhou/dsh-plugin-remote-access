@@ -1,3 +1,4 @@
+import {createRoutes} from './routes.mjs';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { isIP, connect } from 'node:net';
@@ -5,10 +6,6 @@ import { networkInterfaces } from 'node:os';
 
 // The public listener owns device credentials; never forward arbitrary browser headers.
 const requestFields = ['accept', 'accept-encoding', 'accept-language', 'content-type', 'content-length', 'range', 'if-range', 'if-none-match', 'if-modified-since', 'last-event-id'];
-const postMarkers = new Map([
-  ['/api/auto-memory/settings', 'x-auto-memory-settings'],
-  ['/api/auto-memory/tasks', 'x-auto-memory-task'],
-]);
 const responseFields = ['content-type', 'content-length', 'content-encoding', 'content-range', 'accept-ranges', 'content-disposition', 'etag', 'last-modified', 'vary', 'content-security-policy', 'cross-origin-opener-policy', 'cross-origin-embedder-policy', 'cross-origin-resource-policy', 'x-content-type-options', 'x-frame-options'];
 const pick = (h, names) => Object.fromEntries(names.filter(k => typeof h[k] === 'string').map(k => [k, h[k]]));
 function fail(code) { throw Object.assign(new Error('proxy rejected request'), { proxyCode: code }); }
@@ -41,7 +38,7 @@ export function nativeTarget(upstreamOrigin) {
   return {up, ip, family, nativeRemote};
 }
 /** Call only after outer session admission. upstreamOrigin must be supplied by the Host, never a browser setting. */
-export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allowNativeRemote=false }) {
+export function createProxy({ routes=createRoutes(), upstreamOrigin, publicOrigin, getLaunchToken, allowNativeRemote=false }) {
   const {up, ip, family, nativeRemote} = nativeTarget(upstreamOrigin), ext = origin(publicOrigin,true);
   if (nativeRemote && allowNativeRemote !== true) throw new Error('Non-loopback native entrance requires explicit consent');
   // Do not release an upstream socket to HTTP (including its launch token) until
@@ -77,7 +74,7 @@ export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allo
     if ((h.connection ?? '').split(',').some(k => !['close','keep-alive', ...(ws ? ['upgrade'] : [])].includes(k.trim().toLowerCase()) && k.trim())) fail(400);
     if ((ws || req.method === 'POST') && h.origin !== ext.origin) fail(403);
     const path = target(req.url);
-    const marker = postMarkers.get(path);
+    const marker = routes.get(path)?.marker;
     if (req.method === 'POST' && marker) {
       // The native route rejects conflicting Fetch Metadata; don't erase that evidence on relay.
       if (h['sec-fetch-site'] !== undefined && h['sec-fetch-site'] !== 'same-origin') fail(403);
@@ -115,9 +112,8 @@ export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allo
   function credential(s) {
     return s.auth ??= mint(s).catch(e => { s.auth = null; throw e; });
   }
-  function upstreamOptions(req, s, cookie, path, ws) {
+  function upstreamOptions(req, s, cookie, path, ws, marker) {
     const headers = ws ? pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'sec-websocket-protocol']) : pick(req.headers, requestFields);
-    const marker = postMarkers.get(path);
     if (!ws && req.method === 'POST' && marker && req.headers[marker] === '1') headers[marker] = '1';
     if (ws) Object.assign(headers, {connection:'Upgrade', upgrade:'websocket'});
     if (req.headers.origin) headers.origin = up.origin;
@@ -125,10 +121,28 @@ export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allo
   }
   async function forward(req, res, deviceId) {
     const reject = (code) => { if (res.destroyed || res.writableEnded) return; if (res.headersSent) return res.destroy(); res.writeHead(code, {'cache-control':'no-store'}); res.end(); };
+    const row = req.method==='POST' ? routes.get(req.url) : undefined;
+    let sent=false, counted=false;
+    function failure(reason){
+      if(!row||counted)return;
+      counted=true;row.lastReason=reason;
+      if(sent)row.failed++;else row.rejected++;
+    }
     try {
-      const path = check(req, false), s = state(deviceId), cookie = await credential(s);
+      const path = check(req, false), s = state(deviceId);
+      const marker = row?.marker;
+      const valid = marker && req.headers[marker]==='1';
+      const suspect = !row && req.method==='POST' && /^\/api\/[a-z0-9-]+\//.test(path) &&
+        Object.keys(req.headers).some(k=>k.startsWith('x-'+path.split('/')[2]+'-') && req.headers[k]==='1');
+      const cookie = await credential(s);
       if (res.destroyed || s.abort.signal.aborted) return reject(401);
-      const r = http.request(up, upstreamOptions(req,s,cookie,path,false), upstream => {
+      // Never promote a request that arrived before registration, or forward
+      // a stale marker if its owner unloaded during the credential exchange.
+      if(row && routes.get(path)!==row){failure('registration-changed');return reject(409);}
+      if(row && !valid)failure(req.headers[marker]===undefined?'missing-marker':'invalid-marker');
+      const r = http.request(up, upstreamOptions(req,s,cookie,path,false,valid?marker:undefined), upstream => {
+        if(upstream.statusCode>=400)failure(upstream.statusCode===403?'upstream-403':'upstream-error');
+        if(suspect && upstream.statusCode===403)routes.unknown();
         upstream.on('error', () => reject(502));
         const headers = { ...pick(upstream.headers, responseFields), 'cache-control':'private, no-store', 'referrer-policy':'same-origin' };
         // Only origin-relative redirects can leave this boundary. Never return native credentials.
@@ -138,8 +152,9 @@ export function createProxy({ upstreamOrigin, publicOrigin, getLaunchToken, allo
         if (upstream.statusCode === 401) s.auth = null; // re-exchange on next request, never replay writes
         res.writeHead(upstream.statusCode, headers); upstream.pipe(res);
       });
-      r.on('error', () => reject(502)); res.once('close', () => r.destroy()); req.once('error', () => r.destroy()); req.pipe(r);
-    } catch (e) { reject(e?.proxyCode ?? 502); }
+      if(valid){row.forwarded++;sent=true;}
+      r.on('error', () => {failure('upstream-error');reject(502);}); res.once('close', () => r.destroy()); req.once('error', () => r.destroy()); req.pipe(r);
+    } catch (e) { if(e?.proxyCode===403 || e?.proxyCode===400)failure(e.proxyCode===403?'invalid-origin':'invalid-marker'); reject(e?.proxyCode ?? 502); }
   }
   async function upgrade(req, socket, head, deviceId) {
     let active = false;

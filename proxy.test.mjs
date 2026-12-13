@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { createRoutes } from './routes.mjs';
 import { createProxy } from './proxy.mjs';
 
 import { createRequire, registerHooks, stripTypeScriptTypes } from 'node:module';
@@ -11,7 +12,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 async function listen(server, port=0, host='127.0.0.1') { server.listen(port,host); await once(server,'listening'); return `http://${host}:${server.address().port}`; }
-async function setup(t, {host='127.0.0.1', nativePort=0, gatewayPort=0}={}) {
+async function setup(t, {host='127.0.0.1', nativePort=0, gatewayPort=0,routes,getLaunchToken=()=> 'test',verify}={}) {
   let mints = 0, cookies = [], lastHeaders, lastUrl, active = true;
   const up = http.createServer((req,res) => {
     if (req.url === '/?token=test') {
@@ -21,6 +22,7 @@ async function setup(t, {host='127.0.0.1', nativePort=0, gatewayPort=0}={}) {
     }
     lastHeaders = req.headers; lastUrl = req.url;
     if (!cookies.includes(req.headers.cookie)) { res.writeHead(401); return res.end(); }
+    if(verify)return verify(req,res);
     if(req.url === '/redirect') res.writeHead(303,{location:'/?token=test'});
     else res.writeHead(200,{'set-cookie':'unexpected=secret','content-type':'application/octet-stream'});
     if(req.method === 'POST') req.pipe(res); else res.end('ok');
@@ -35,7 +37,7 @@ async function setup(t, {host='127.0.0.1', nativePort=0, gatewayPort=0}={}) {
   let proxy;
   t.after(()=>{ proxy?.close(); outer.closeAllConnections(); up.closeAllConnections(); outer.close(); up.close(); });
   const upstreamOrigin=await listen(up,nativePort,host), publicOrigin=await listen(outer,gatewayPort,host);
-  proxy=createProxy({upstreamOrigin,publicOrigin,getLaunchToken:()=> 'test'});
+  proxy=createProxy({upstreamOrigin,publicOrigin,getLaunchToken,routes});
   const call=(path='/',headers={},method='GET',body)=>new Promise((resolve,reject)=>{
     const r=http.request(publicOrigin,{path,headers,method,agent:false},res=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({code:res.statusCode,headers:res.headers,body:Buffer.concat(chunks)}));}); r.on('error',reject);r.end(body);
   });
@@ -152,4 +154,36 @@ test('multiple native browser mux sockets work; revoke one device without interr
   assert.equal(res.headers['set-cookie'],undefined);assert.equal(f.mints(),2);
   const closing=Promise.all([once(a,'close'),once(a2,'close')]);f.proxy.revoke('one');await closing;
   const echo=once(b,'data');b.write(Buffer.from([0x81,0x02,0x6f,0x6b]));assert.deepEqual((await echo)[0],Buffer.from([0x81,0x02,0x6f,0x6b]));
+});
+
+for(const [ns,suffix] of [['auto-memory','center'],['auto-memory','dream'],['request-repair','preview']]) {
+  test(`${ns}/${suffix}: declared marker reaches native route only while registered`,async t=>{
+    const path=`/api/${ns}/${suffix}`,marker=`x-${ns}-${suffix}`,routes=createRoutes();
+    const f=await setup(t,{routes,verify(req,res){
+      res.writeHead(req.headers[marker]==='1' && req.headers.origin===f.upstreamOrigin?200:403);req.pipe(res);
+    }});
+    const headers={origin:f.publicOrigin,'sec-fetch-site':'same-origin',[marker]:'1','x-extra':'1','content-type':'application/json'};
+    const send=(p=path,h=headers)=>f.call(p,h,'POST','{}');
+    assert.equal((await send()).code,403);
+    assert.equal(routes.snapshot().unregistered,1);
+    const off=routes.register(`dsh-plugin-${ns}`,[{method:'POST',path,marker}]);
+    assert.equal((await send()).code,200);assert.equal(f.getHeaders()['x-extra'],undefined);
+    assert.equal((await send(path+'?x=1')).code,403);
+    assert.equal((await send(path,{...headers,[marker]:'0'})).code,403);
+    assert.equal((await send(path,{...headers,[marker]:['1','1']})).code,400);
+    assert.equal((await send(path,{...headers,'sec-fetch-site':'same-site'})).code,403);
+    assert.equal(routes.get(path).forwarded,1);assert.equal(routes.get(path).rejected,3);
+    off();assert.equal((await send()).code,403);
+    assert.ok(!JSON.stringify(routes.snapshot()).includes('?x=1'));
+  });
+}
+
+test('unload during credential mint cannot forward an unvalidated replacement',async t=>{
+  const routes=createRoutes(),path='/api/auto-memory/center',marker='x-auto-memory-center';
+  const register=()=>routes.register('dsh-plugin-auto-memory',[{method:'POST',path,marker}]);
+  const off=register();const gate=Promise.withResolvers(),started=Promise.withResolvers();
+  const f=await setup(t,{routes,getLaunchToken:()=>{started.resolve();return gate.promise;}});
+  const request=f.call(path,{origin:f.publicOrigin,[marker]:'1'},'POST','{}');
+  await started.promise;off();register();gate.resolve('test');
+  assert.equal((await request).code,409);assert.equal(f.getHeaders(),undefined);
 });

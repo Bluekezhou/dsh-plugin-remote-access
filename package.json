@@ -43,6 +43,7 @@
     "auth.mjs",
     "cli.mjs",
     "proxy.mjs",
+    "routes.mjs",
     "cordis.patch.yml",
     "locale",
     "icon.svg",

@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const src=readFileSync(new URL('./client.js',import.meta.url),'utf8');
-test('loading, gateway and configured views use the same native settings typography',()=>{
-  for(const [gateway,state] of [[false,null],[true,null],[false,{...fixture,interfaces:[]}]]) {
-    let panel, module, i=0;const origin='https://fixture.invalid';
+function settings(gateway,state,language='zh'){
+    let panel, module, dictionary, i=0;const origin='https://fixture.invalid';
     const window={location:{origin},__DSH_REMOTE_ACCESS__:{type:'baseline'},__DSH_PLUGIN_REMOTE_ACCESS_GATEWAY__:gateway?{origin}:null,__ModuleLoader__:{load:m=>{module=m;}}};
     runInNewContext(src,{window});
     module.factory(()=>({Fragment:'fragment',createElement:(tag,props,...children)=>({tag,children}),useRef:()=>({}),useEffect(){},useState:v=>[i++===1?state:v,()=>{}]})).apply({
-      effect:f=>f(),locale:{register(){},bind:()=>()=>''},slots:{inject:(_,f)=>f(),register:(_,p)=>{panel=p;}}});
+      effect:f=>f(),locale:{register:(_,d)=>{dictionary=d[language];},bind:()=>key=>{assert.ok(dictionary[key],key);return dictionary[key];}},slots:{inject:(_,f)=>f(),register:(_,p)=>{panel=p;}}});
+    return panel();
+}
+test('loading, gateway and configured views use the same native settings typography',()=>{
+  for(const [gateway,state] of [[false,null],[true,null],[false,{...fixture,interfaces:[]}]]) {
     const styles=n=>n?.tag==='style'?n.children:n?.children?.flatMap(styles)??[];
-    const css=styles(panel()).join('');assert.match(css,/\.vpn-admin\{[^}]*font:var\(--dsw-font-s-14\)/);
+    const css=styles(settings(gateway,state)).join('');assert.match(css,/\.vpn-admin\{[^}]*font:var\(--dsw-font-s-14\)/);
     assert.match(css,/\.vpn-admin h2\{[^}]*font:var\(--dsw-font-base-strong-16\)/);
     assert.match(css,/\.vpn-admin button\{[^}]*font:inherit/);
   }
@@ -41,6 +44,30 @@ test('匹配网关 Origin 或 GET 返回 403 被降为只读设备页',async()=>
  assert.equal(gatewayAt({origin:'http://127.0.0.1:7891'},{origin:'http://10.1.2.3:7892'}),false);
  assert.equal(await request(async()=>response({},403)),deny);
  await assert.rejects(request(async()=>response({},403),undefined,'disable'),/HTTP 403/);
+});
+test('原生管理员中英文路由诊断仅展示白名单字段，远程设备即使有状态也不可见',async()=>{
+  const row={plugin:'sample-plugin',method:'POST',path:'/sample/action',marker:'x-sample-action',legacy:false,forwarded:13,rejected:2,failed:1,lastReason:'missing-marker'};
+  const routes={entries:[row,{...row,path:'/sample/old',legacy:true,lastReason:null}],conflicts:4,unregistered:7};
+  const {state}=await request(async()=>response({...fixture,routes:{...routes,raw:'discard',entries:routes.entries.map(e=>({...e,headers:'discard'}))}}));
+  assert.deepEqual(plain(state.routes),routes);
+  const zh=JSON.stringify(settings(false,state)),en=JSON.stringify(settings(false,state,'en'));
+  for(const s of ['总计自插件加载起，动态路由自本次注册起','注册冲突: 4','疑似未登记请求: 7','不能据此确定 HTTP 403','动态注册','兼容路由','缺少标记','携标记转发: 13','标记未放行: 2','上游失败: 1'])assert.ok(zh.includes(s),s);
+  for(const s of ['Totals since plugin load; dynamic routes since registration','Registration conflicts: 4','Possibly unregistered requests: 7','does not identify the cause','Dynamic','Legacy','Missing marker','Forwarded with marker: 13','Marker not forwarded: 2','Of those forwarded, failed upstream: 1'])assert.ok(en.includes(s),s);
+  for(const s of [row.plugin,'POST /sample/action',row.marker])assert.ok(zh.includes(s)&&en.includes(s),s);
+  const unknown=await request(async()=>response({...fixture,routes:{...routes,entries:[{...row,lastReason:'private upstream details'}]}}));
+  assert.equal(unknown.state.routes.entries[0].lastReason,'unknown');
+  assert.match(JSON.stringify(settings(false,unknown.state)),/未知原因/);
+  const remote=JSON.stringify(settings(true,state));
+  assert.match(remote,/管理我的登录设备/);assert.doesNotMatch(remote,/sample-plugin|插件接入与诊断|疑似未登记/);
+});
+test('旧版或格式错误的统计不妨碍设置，也不冒充空路由',async()=>{
+  const empty={entries:[],conflicts:0,unregistered:0};
+  for(const routes of [undefined,{...empty,entries:[null]},{...empty,conflicts:-1}]){
+    const {state}=await request(async()=>response({...fixture,routes}));
+    assert.equal(state.routes,null);assert.match(JSON.stringify(settings(false,state)),/暂无路由信息/);
+  }
+  const {state}=await request(async()=>response({...fixture,routes:empty}),null,'disable');
+  assert.match(JSON.stringify(settings(false,state)),/暂无接入的插件路由/);
 });
 test('敏感操作只发同源 JSON、不缓存、不跟随重定向、没有 URL 查询字符串',async()=>{
  const fields={password:'fixture-only-never-in-url'};const signal=new AbortController().signal;

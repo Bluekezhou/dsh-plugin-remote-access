@@ -2,6 +2,39 @@
   'use strict';
   const id = 'dsh-remote-access-ui';
   const deny = Symbol('gateway');
+  const copy = {
+    zh: {
+      title:'远程访问', routes:'插件接入与诊断', refresh:'刷新状态', unavailable:'暂无路由信息，请刷新状态。',
+      scope:'总计自插件加载起，动态路由自本次注册起', conflicts:'注册冲突', unregistered:'疑似未登记请求',
+      hint:'疑似未登记仅供排查，不能据此确定 HTTP 403 的原因。', empty:'暂无接入的插件路由。',
+      legacy:'兼容路由', dynamic:'动态注册', marker:'标记请求头', forwarded:'携标记转发', rejected:'标记未放行', failed:'其中上游失败', reason:'最近原因',
+      'reason-invalid-origin':'请求来源无效', 'reason-invalid-marker':'标记无效', 'reason-missing-marker':'缺少标记',
+      'reason-upstream-403':'上游返回 HTTP 403', 'reason-upstream-error':'上游请求失败', 'reason-registration-changed':'路由注册已变更', 'reason-unknown':'未知原因',
+    },
+    en: {
+      title:'Remote Access', routes:'Plugin routes and diagnostics', refresh:'Refresh status', unavailable:'Route data unavailable. Refresh status to try again.',
+      scope:'Totals since plugin load; dynamic routes since registration', conflicts:'Registration conflicts', unregistered:'Possibly unregistered requests',
+      hint:'This estimate does not identify the cause of an HTTP 403 response.', empty:'No plugin routes registered.',
+      legacy:'Legacy', dynamic:'Dynamic', marker:'Marker header', forwarded:'Forwarded with marker', rejected:'Marker not forwarded', failed:'Of those forwarded, failed upstream', reason:'Last reason',
+      'reason-invalid-origin':'Invalid origin', 'reason-invalid-marker':'Invalid marker', 'reason-missing-marker':'Missing marker',
+      'reason-upstream-403':'Upstream returned HTTP 403', 'reason-upstream-error':'Upstream request failed', 'reason-registration-changed':'Route registration changed', 'reason-unknown':'Unknown reason',
+    },
+  };
+  function routeSnapshot(routes) {
+    const count=n=>Number.isSafeInteger(n)&&n>=0;
+    if(!Array.isArray(routes?.entries)||!count(routes.conflicts)||!count(routes.unregistered))return null;
+    const entries=[];
+    for(const row of routes.entries){
+      if(row?.method!=='POST')return null;
+      const {plugin,path,method,marker,legacy,forwarded,rejected,failed,lastReason}=row;
+      if(![plugin,path,marker].every(s=>typeof s==='string'&&s)||typeof legacy!=='boolean'||
+         ![forwarded,rejected,failed].every(count)||(lastReason!==null&&typeof lastReason!=='string'))return null;
+      // Do not echo arbitrary upstream error text into settings.
+      const reason=lastReason===null||Object.hasOwn(copy.en,`reason-${lastReason}`)?lastReason:'unknown';
+      entries.push({plugin,path,method,marker,legacy,forwarded,rejected,failed,lastReason:reason});
+    }
+    return {entries,conflicts:routes.conflicts,unregistered:routes.unregistered};
+  }
   const qrImage = s => typeof s === 'string' && /^data:image\/(?:gif|png);base64,[\w+/=]+$/i.test(s) ? s : '';
   const safeOrigin = s => { try { const u = new URL(s); return ['http:', 'https:'].includes(u.protocol) && u.origin === s ? s : ''; } catch { return ''; } };
   function stage(s) { return !s.passwordSet ? 1 : !s.methods.some(m => m === 'totp' || m === 'feishu') ? 2 : !s.enabled ? 3 : 4; }
@@ -31,7 +64,7 @@
       flowExtra={phase,expiresAt,bindingId};
     }
     const bot=data.feishuBot&&typeof data.feishuBot.appId==='string'?{appId:String(data.feishuBot.appId)}:null,fs=data.feishu&&['feishu-bot','legacy'].includes(data.feishu.via)?{via:data.feishu.via,stale:data.feishu.stale===true}:null;
-    return {state:{passwordSet,feishuBot:bot,feishu:fs,enabled:!!enabled,nativeRemote:!!nativeRemote,methods,devices,hosts,port,interfaces:Array.isArray(data.interfaces)?data.interfaces:[],lastError:data.lastError?(friendly(data.lastError) || '网关未能启动。请检查所选网卡和端口后重试。'):'',origin:safeOrigin(data.origin),qr:qrImage(data.qr)},
+    return {state:{passwordSet,routes:routeSnapshot(data.routes),feishuBot:bot,feishu:fs,enabled:!!enabled,nativeRemote:!!nativeRemote,methods,devices,hosts,port,interfaces:Array.isArray(data.interfaces)?data.interfaces:[],lastError:data.lastError?(friendly(data.lastError) || '网关未能启动。请检查所选网卡和端口后重试。'):'',origin:safeOrigin(data.origin),qr:qrImage(data.qr)},
       extra:action==='totp-start'?{qr:qrImage(data.extra?.qr),secret:data.extra?.secret}:action==='recovery'?{codes:data.extra?.codes}:flowExtra};
   }
   // Per mounted panel, never shared with another tab. Only a start response supplies an ID.
@@ -65,6 +98,8 @@
       .vpn-admin h2{font:var(--dsw-font-base-strong-16)}
       .vpn-admin :is(h3,summary,strong){font:var(--dsw-font-s-strong-14)}
       .vpn-admin button{font:inherit}
+      .vpn-admin .vpn-routes{font-variant-numeric:tabular-nums;max-height:24rem;overflow:auto}
+      .vpn-admin .vpn-routes li+li{margin-top:.75rem}
       .vpn-admin :is(code,pre){font-family:var(--ds-font-family-code,monospace);font-size:inherit}
     `;
     const css=`.vpn-admin{max-width:48rem;overflow-wrap:anywhere}.vpn-admin h2,.vpn-admin h3{text-wrap:balance}.vpn-admin details.vpn-step,.vpn-admin .vpn-block{margin:1rem 0;padding:.8rem;border:1px solid currentColor;border-radius:.65rem}.vpn-admin fieldset{min-width:0;border:0;padding:0;margin:0}.vpn-admin summary{cursor:pointer}.vpn-admin label:not(.vpn-consent){display:grid;gap:.25rem;margin:.6rem 0}.vpn-admin input:not([type=checkbox]),.vpn-admin select{max-width:100%;width:min(27rem,100%);font:inherit;box-sizing:border-box;padding:.45rem}.vpn-admin .vpn-consent{display:block;margin:.65rem 0}.vpn-admin button,.vpn-admin summary{touch-action:manipulation;min-height:2.25rem}.vpn-admin button{margin:.25rem .5rem .25rem 0;cursor:pointer}.vpn-admin :focus-visible{outline:2px solid currentColor;outline-offset:2px}.vpn-admin pre{white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.vpn-admin img{display:block;max-width:100%;height:auto;image-rendering:pixelated}.vpn-admin .vpn-notice{border-inline-start:3px solid currentColor;padding-inline-start:.7rem}.vpn-admin ul{padding-inline-start:1.5rem}`;
@@ -73,7 +108,21 @@
     const code=()=>input('6 位验证码','code',{inputMode:'numeric',pattern:'[0-9]{6}',maxLength:6,autoComplete:'one-time-code'});
     const qr=(src,alt)=>src?h('img',{src,alt,width:160,height:160}):null;
     const confirmAction=prompt=>!prompt || window.confirm(prompt);
-    function Panel(){
+    function diagnostics(t,routes){
+      const summary=h('summary',null,t('routes'),routes&&` (${routes.entries.length})`);
+      if(!routes)return h('details',{className:'vpn-block'},summary,h('p',null,t('unavailable')));
+      return h('details',{className:'vpn-block'},summary,
+        h('strong',null,t('scope')),
+        h('div',null,`${t('conflicts')}: ${routes.conflicts} · ${t('unregistered')}: ${routes.unregistered}`),
+        h('div',null,t('hint')),
+        !routes.entries.length?h('p',null,t('empty')):h('ul',{className:'vpn-routes',tabIndex:0,'aria-label':t('routes')},routes.entries.map(r=>
+          h('li',{key:r.path},
+            h('strong',{translate:'no'},r.plugin),` · ${t(r.legacy?'legacy':'dynamic')}`,
+            h('div',null,h('code',{translate:'no'},`${r.method} ${r.path}`),' · ',t('marker'),': ',h('code',{translate:'no'},r.marker)),
+            h('div',null,`${t('forwarded')}: ${r.forwarded} · ${t('rejected')}: ${r.rejected} · ${t('failed')}: ${r.failed}`),
+            r.lastReason&&h('div',null,t('reason'),': ',t(`reason-${r.lastReason}`))))));
+    }
+    const createPanel=t=>function Panel(){
       const onGateway=gatewayAt(window.location,window.__DSH_PLUGIN_REMOTE_ACCESS_GATEWAY__);
       const [remote,setRemote]=useState(onGateway),[state,update]=useState(null),[busy,setBusy]=useState(''),[message,notice]=useState(''),[error,fail]=useState('');
       const [pending,setPending]=useState(''),[secret,setSecret]=useState(null),[version,reset]=useState(0);
@@ -104,7 +153,7 @@
       useEffect(()=>{if(!secret)return;const t=setTimeout(()=>{setSecret(null);notice('私密信息已从页面清除。');},4*60000);return ()=>clearTimeout(t);},[secret]);
       const submit=(label,fn,...children)=>h('form',{onSubmit:e=>{e.preventDefault();if(lock.current)return;const data=new FormData(e.currentTarget);fail('');try{fn(Object.fromEntries(data));}catch(err){fail(err.message);}}},...children,h('button',{type:'submit'},label));
       const step=(n,title,done,...children)=>h('details',{className:'vpn-step',key:`${n}:${focus}:${pending}`,open:focus===n || (n===2 && !!pending)},h('summary',null,`${n}. ${title} · ${done?'已完成':'待配置'}`),...children);
-      const common=h(Fragment,null,h('style',null,typography),h('h2',null,'远程访问'));
+      const common=h(Fragment,null,h('style',null,typography),h('h2',null,t('title')));
       if(remote)return h('section',{className:'vpn-admin'},common,h('p',null,'当前通过远程网关访问。账户、验证方式和网关只能在 DSH 原生入口管理。'),h('a',{href:'/_vpn/devices'},'管理我的登录设备'));
       const feedback=h('div',null,h('p',{role:'status','aria-live':'polite'},busy?'正在处理…':message),error&&h('p',{className:'vpn-notice',role:'alert'},error));
       if(!state)return h('section',{className:'vpn-admin'},common,feedback,!busy&&button('重新读取状态',()=>run()));
@@ -135,13 +184,17 @@
             submit('启用 VPN 网关',({host,port,allow})=>run('enable',enableData(state,host,port,allow==='yes')),h('label',null,'VPN 监听 IP',h('select',{name:'host',required:true,defaultValue:''},h('option',{value:'',disabled:true},'请选择 VPN 网卡地址'),...hosts.map(v=>h('option',{key:v,value:v},hostLabel(state.interfaces,v))))),input('监听端口','port',{type:'number',inputMode:'numeric',defaultValue:state.port||7892,min:1,max:65535}),
               state.nativeRemote&&h('label',{className:'vpn-consent'},h('input',{type:'checkbox',name:'allow',value:'yes',required:true}),' 我知悉并同意保留旧远程原生入口：旧入口仍可凭原生凭证访问，不强制二次验证。'))),
           focus>2&&h('div',{className:'vpn-block'},h('h3',null,'一次性恢复码'),h('p',null,'在无法使用验证器或飞书时，使用密码和一个恢复码登录。'),button('生成新的恢复码',()=>{if(confirmAction('生成新码会立即替换全部旧恢复码。准备好离线保存了吗？'))run('recovery',{},extra=>{setPending('');setSecret(extra);notice('恢复码已生成，请在私人环境展开并离线保存。');});}),Array.isArray(secret?.codes)&&h('div',null,h('details',null,h('summary',null,'显示本次恢复码'),h('pre',{translate:'no'},secret.codes.join('\n'))),button('已保存，清除显示',clear))),
-          h('div',{className:'vpn-block'},h('h3',null,`已登录设备（${devices.length}）`),!devices.length?h('p',null,'暂无已登录设备。'):h('ul',null,...devices.map(d=>h('li',{key:d.id},h('strong',null,d.label||'未命名设备'),h('p',null,`最近使用：${stamp(d.lastSeenAt??d.createdAt)}　到期：${stamp(d.expiresAt)}`),button('下线此设备',()=>{if(confirmAction(`让“${d.label||'未命名设备'}”下线？它需要重新验证。`))run('revoke',{id:d.id});}))))),button('刷新状态',()=>run())));
-    }
+          h('div',{className:'vpn-block'},h('h3',null,`已登录设备（${devices.length}）`),!devices.length?h('p',null,'暂无已登录设备。'):h('ul',null,...devices.map(d=>h('li',{key:d.id},h('strong',null,d.label||'未命名设备'),h('p',null,`最近使用：${stamp(d.lastSeenAt??d.createdAt)}　到期：${stamp(d.expiresAt)}`),button('下线此设备',()=>{if(confirmAction(`让“${d.label||'未命名设备'}”下线？它需要重新验证。`))run('revoke',{id:d.id});}))))),
+          diagnostics(t,state.routes),button(t('refresh'),()=>run())));
+    };
     return {inject:['slots','locale'],apply(ctx){
       if(window.isSecureContext && gatewayAt(window.location,window.__DSH_PLUGIN_REMOTE_ACCESS_GATEWAY__) && navigator.serviceWorker){
         const sw=navigator.serviceWorker;
         sw.getRegistration('/').then(existing=>{if(!existing)return sw.register('/dsh-install-sw.js',{scope:'/'});}).catch(()=>{});
       }
-      ctx.effect(()=>ctx.locale.register(id,{zh:{title:'远程访问'},en:{title:'Remote Access'}}));const t=ctx.locale.bind(id);ctx.effect(()=>ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id,order:28,label:()=>t('title')},Panel)));}};
+      ctx.effect(()=>ctx.locale.register(id,copy));
+      const t=ctx.locale.bind(id);
+      ctx.effect(()=>ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id,order:28,label:()=>t('title')},createPanel(t))));
+    }};
   }});
 })();

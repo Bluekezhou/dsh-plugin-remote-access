@@ -13,14 +13,14 @@ async function readJSON(req) {
   if(!data||Array.isArray(data)||typeof data!=='object')fail(400,'invalid_json');return data;
 }
 // The Feishu factor is verified through the DSH Feishu bot (dsh-plugin-feishu-bot); this page never sees its credentials.
-export function createAdmin({auth,control,connection,upstreamOrigin,listHosts,feishuBot=()=>undefined}) {
+export function createAdmin({routes,auth,control,connection,upstreamOrigin,listHosts,feishuBot=()=>undefined}) {
   let binding=null;
   function cancel(){if(binding)clearTimeout(binding.timer);binding=null;}
   function expire(at){clearTimeout(binding.timer);binding.expiresAt=at;binding.timer=setTimeout(cancel,Math.max(1,at-Date.now()));binding.timer.unref();}
   function check(id){if(!binding || binding.id!==id || binding.expiresAt<=Date.now())fail(410,'feishu_qr_expired');}
   const reply=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});res.end(JSON.stringify(data));};
   const botView=()=>{try{const s=feishuBot()?.status();return s&&typeof s.appId==='string'?{state:s.state,appId:s.appId}:{state:s?.state==='loading'?'loading':'unbound'};}catch{return null;}};
-  const state=()=>{const c=control.status(),interfaces=listHosts();return {...auth.status(),feishuBot:botView(),devices:auth.listDevices(),interfaces,hosts:interfaces.map(i=>i.host),nativeRemote:c.nativeRemote,enabled:c.running,host:c.host,port:c.port||7892,origin:c.publicOrigin||null,...c.running?publicInfo(c.publicOrigin):{},lastError:c.lastError||null};};
+  const state=()=>{const c=control.status(),interfaces=listHosts();return {...auth.status(),routes:routes?.snapshot(),feishuBot:botView(),devices:auth.listDevices(),interfaces,hosts:interfaces.map(i=>i.host),nativeRemote:c.nativeRemote,enabled:c.running,host:c.host,port:c.port||7892,origin:c.publicOrigin||null,...c.running?publicInfo(c.publicOrigin):{},lastError:c.lastError||null};};
   let writing=false;
   return async(req,res)=>{
     let lock=false;

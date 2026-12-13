@@ -41,7 +41,7 @@ function store(dir){
   };
 }
 /** The only upstream input is ctx.webServer.getOrigin(); no user input chooses an upstream. */
-export function createControl({stateDir,auth,upstreamOrigin,getLaunchToken}){
+export function createControl({routes,stateDir,auth,upstreamOrigin,getLaunchToken}){
   const file=store(stateDir);let gateway=null,config=null,lastError=null,pending=Promise.resolve(),disposed=false;
   let nativeRemote=true;try{nativeRemote=nativeTarget(upstreamOrigin).nativeRemote;}catch{/* Keep management available but never enable an unsupported transport. */}
   const status=()=>({running:!!gateway,host:config?.host??null,port:config?.port??7892,publicOrigin:gateway?config.publicOrigin:null,nativeRemote,allowNativeRemote:config?.allowNativeRemote===true,lastError});
@@ -58,7 +58,7 @@ export function createControl({stateDir,auth,upstreamOrigin,getLaunchToken}){
     if(native.up.origin===conf.publicOrigin)reject('gateway_matches_native');
     const factors=auth.status();if(!factors.passwordSet||!factors.methods.some(x=>x==='totp'||x==='feishu'))reject('bind_password_and_factor_first',409);
     if(gateway){if(config.publicOrigin!==conf.publicOrigin)reject('stop_before_changing_gateway',409);return status();}
-    const proxy=createProxy({upstreamOrigin,publicOrigin:conf.publicOrigin,getLaunchToken,allowNativeRemote:conf.allowNativeRemote});
+    const proxy=createProxy({routes,upstreamOrigin,publicOrigin:conf.publicOrigin,getLaunchToken,allowNativeRemote:conf.allowNativeRemote});
     const next=createGateway({auth,proxy,publicOrigin:conf.publicOrigin,tlsOptions});
     try{const ready=once(next.server,'listening');next.server.listen({host:conf.host,port:conf.port,exclusive:true});await ready;
       if(save)file.save({enabled:true,host:conf.host,port:conf.port,allowNativeRemote:conf.allowNativeRemote});

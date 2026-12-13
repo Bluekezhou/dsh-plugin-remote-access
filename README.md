@@ -32,7 +32,25 @@
 
 命令行的 `feishu-bind` 已移除：命令行在 DSH 进程外运行，读写不到 DSH 凭据存储。要恢复同一个 App ID 的机器人，在 **设置 → 飞书机器人 → 绑定已有应用** 填写其凭据。其他本机管理命令见 `node cli.mjs help`。
 
-已验证的远程设备可在同源设置页测试工作区记忆模型。网关仅对精确的 `POST /api/auto-memory/settings` 转发浏览器实际提供的设置请求标记；不会代客户端补造标记或开放跨站访问。
+## 插件接入与诊断
+
+在原生 DSH 入口打开 **设置 → 远程访问 → 插件接入与诊断**。仅原生管理员可查看；远程设备不能管理网关。可刷新查看每条声明、转发次数、标记拒绝次数、上游失败及最近原因。计数仅驻留内存，动态项随注册重新计数；未登记的插件形态请求携带同名前缀标记且上游返回 403 时，仅累加疑似计数，不记录地址、头值、正文或身份，不自动放行。
+
+Host 服务 `remoteAccessRoutes` 是可选依赖，与 DSH 内置 `remoteAccess` 不同。它不创建 HTTP 接口，也不允许指定上游。先正常注册自己的原生路由并校验 owner、同源、方法、标记和请求体，再在同一插件的 `apply(ctx)` 中声明转发要求。例如包 `dsh-plugin-example`：
+
+```js
+ctx.inject(['remoteAccessRoutes'], scope => {
+  try {
+    scope.remoteAccessRoutes.register([
+      {method:'POST', path:'/api/example/preview', marker:'x-example-preview'},
+    ]);
+  } catch { scope.logger?.warn('Remote Access registration failed for example.'); }
+});
+```
+
+必须通过注入上下文直接调用。服务从 Cordis 的调用方加载项名推导命名空间，仅支持无 scope 的 `dsh-plugin-<name>`，路径必须是 `/api/<name>/...`，标记必须以 `x-<name>-` 开头，不能使用代理控制头。整批校验，冲突拒绝，随消费者或提供者卸载注销。单批最多 32 条，动态总量最多 256 条。只在已认证同源的精确 POST 中转发浏览器实际提供且值为 `1` 的单个标记；不匹配查询串、尾斜线、编码别名或通配符。网关不会填造标记，不开放任意请求头、管理路径或额外 WebSocket。
+
+工作区记忆声明 settings、tasks、center、dream；旧版 settings、tasks 保留兼容回退。请求修复声明 preview。普通 JSON、原生 RPC、已有设备认证及 WebSocket 流程无需声明。宿主插件本身属于可信代码；命名约束用于防止误配，不是对恶意本机插件的进程隔离。
 
 ## 开发与兼容
 
