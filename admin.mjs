@@ -1,4 +1,5 @@
 // Only mount on the original, authenticated DSH web server. The VPN gateway must never forward this namespace.
+import { nativeBrowser } from './native-browser.mjs';
 import qr from 'qrcode-generator';
 import {randomBytes} from 'node:crypto';
 
@@ -13,7 +14,7 @@ async function readJSON(req) {
   if(!data||Array.isArray(data)||typeof data!=='object')fail(400,'invalid_json');return data;
 }
 // The Feishu factor is verified through the DSH Feishu bot (dsh-plugin-feishu-bot); this page never sees its credentials.
-export function createAdmin({routes,auth,control,connection,upstreamOrigin,listHosts,feishuBot=()=>undefined}) {
+export function createAdmin({routes,auth,control,ctx,upstreamOrigin,listHosts,feishuBot=()=>undefined}) {
   let binding=null;
   function cancel(){if(binding)clearTimeout(binding.timer);binding=null;}
   function expire(at){clearTimeout(binding.timer);binding.expiresAt=at;binding.timer=setTimeout(cancel,Math.max(1,at-Date.now()));binding.timer.unref();}
@@ -22,16 +23,17 @@ export function createAdmin({routes,auth,control,connection,upstreamOrigin,listH
   const botView=()=>{try{const s=feishuBot()?.status();return s&&typeof s.appId==='string'?{state:s.state,appId:s.appId}:{state:s?.state==='loading'?'loading':'unbound'};}catch{return null;}};
   const state=()=>{const c=control.status(),interfaces=listHosts();return {...auth.status(),routes:routes?.snapshot(),feishuBot:botView(),devices:auth.listDevices(),interfaces,hosts:interfaces.map(i=>i.host),nativeRemote:c.nativeRemote,enabled:c.running,host:c.host,port:c.port||7892,origin:c.publicOrigin||null,...c.running?publicInfo(c.publicOrigin):{},lastError:c.lastError||null};};
   let writing=false;
-  return async(req,res)=>{
+  return async(req,res,peer)=>{
     let lock=false;
     try{
       if(req.url!=='/_vpn-admin')fail(404,'not_found');
-      const a=connection.admit(req);if(a.rejection)fail(a.rejection,'native_login_required');
-      if(!a.peer || a.peer.id!==connection.browserPeer.id || a.peer.principal.kind!=='owner')fail(403,'native_browser_required');
+      if(!nativeBrowser(ctx,peer))fail(403,'native_browser_required');
       if(req.method==='GET')return reply(res,200,state());
       if(req.method!=='POST')fail(405,'method_not_allowed');
       if(req.headers.origin!==new URL(upstreamOrigin).protocol+'//'+req.headers.host || req.headers['sec-fetch-site']==='cross-site')fail(403,'same_origin_required');
-      const d=await readJSON(req);if(writing)fail(409,'busy');writing=lock=true;
+      const d=await readJSON(req);
+      if(!nativeBrowser(ctx,peer))fail(403,'native_browser_required');
+      if(writing)fail(409,'busy');writing=lock=true;
       let extra;
       switch(d.action){
         case 'password':await auth.setPassword(d.password);cancel();break;

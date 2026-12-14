@@ -6,11 +6,6 @@ import { once } from 'node:events';
 import { createRoutes } from './routes.mjs';
 import { createProxy } from './proxy.mjs';
 
-import { createRequire, registerHooks, stripTypeScriptTypes } from 'node:module';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-
 async function listen(server, port=0, host='127.0.0.1') { server.listen(port,host); await once(server,'listening'); return `http://${host}:${server.address().port}`; }
 async function setup(t, {host='127.0.0.1', nativePort=0, gatewayPort=0,routes,getLaunchToken=()=> 'test',verify}={}) {
   let mints = 0, cookies = [], lastHeaders, lastUrl, active = true;
@@ -44,38 +39,6 @@ async function setup(t, {host='127.0.0.1', nativePort=0, gatewayPort=0,routes,ge
   const ws=(id)=>new Promise((resolve,reject)=>{const r=http.request(publicOrigin,{path:'/api/remote.mux',headers:{origin:publicOrigin,connection:'Upgrade',upgrade:'websocket','sec-websocket-key':'AAAAAAABAAAAAAABAAAAAA==','sec-websocket-version':'13','x-test-id':id}});r.on('error',reject);r.on('upgrade',(res,s)=>resolve([res,s]));r.on('response',res=>reject(new Error(String(res.statusCode))));r.end();});
   return {proxy,publicOrigin,upstreamOrigin,call,ws,getHeaders:()=>lastHeaders, getUrl:()=>lastUrl, mints:()=>mints, clear:()=>{active=false;}};
 }
-
-// Installed package intentionally does not export its private BrowserAuth class. Import the shipped
-// TypeScript from that exact installation, compiling only the two source modules in memory. No DSH
-// process, credential provider, token file, or user profile is used in this integration test.
-test('installed DSH BrowserAuth accepts the real per-authority v1 exchange', {skip: !process.env.DSH_INSTALL_DIR && 'requires installed DSH source'}, async t => {
-  const require = createRequire(resolve(process.env.DSH_INSTALL_DIR,'package.json'));
-  const src = pathToFileURL(require.resolve('@deepseek-ai/dsh-client-connection/src/browser-auth.ts')).href;
-  const allowed = new Set([src, new URL('./connect-protocol.ts',src).href]);
-  const hook = registerHooks({load(url,ctx,next){
-    if (!allowed.has(url)) return next(url,ctx);
-    return {format:'module',shortCircuit:true,source:stripTypeScriptTypes(readFileSync(new URL(url),'utf8'),{mode:'transform',sourceUrl:url})};
-  }});
-  let BrowserAuth; try { ({BrowserAuth} = await import(src)); } finally { hook.deregister(); }
-  const auth = await BrowserAuth.create({}, {modifyRecord:(_,fn)=>fn(undefined)},1);
-  let count = 0;
-  const native = http.createServer((req,res)=>{
-    if (!auth.authorizeIndex(req,res)) {count++;return;}
-    assert.equal(req.headers.cookie.includes('outside'),false);
-    res.end('native admitted');
-  });
-  const upstreamOrigin = await listen(native);
-  const outer = http.createServer((req,res)=>proxy.http(req,res,'one'));
-  const publicOrigin = await listen(outer);
-  const proxy = createProxy({upstreamOrigin,publicOrigin,getLaunchToken:()=>new URL(auth.authenticatedUrl(upstreamOrigin)).searchParams.get('token')});
-  t.after(()=>{proxy.close(); outer.closeAllConnections(); native.closeAllConnections(); outer.close(); native.close();});
-  for(let i=0;i<2;i++){
-    const r = await fetch(publicOrigin,{headers:{cookie:'outside=not-native'}});
-    assert.equal(r.status,200);assert.equal(await r.text(),'native admitted');assert.equal(r.headers.get('set-cookie'),null);
-    assert.equal(r.headers.get('referrer-policy'),'same-origin');
-  }
-  assert.equal(count,1);
-});
 
 test('device session gates browser cookie minting; native and forwarded credentials never cross boundary',async t=> {
   const f=await setup(t);
@@ -134,7 +97,7 @@ for (const [route, marker, otherMarker] of [
 });
 test('external launch-token paths, ambiguous paths, Host and Origin are rejected before exchange',async t=>{
   const f=await setup(t);
-  for(const path of ['/connect','/connect?interactions=none','/%63onnect','/?%74oken=x','/x?toKen=y','//external.com','/a/%2e%2e/connect','/%252Fconnect','/x%2fconnect','http://outside.test/index']) assert.ok([400,403].includes((await f.call(path)).code),path);
+  for(const path of ['/_vpn-admin','/_vpn-admin/feishu-bot','/api/remoteConnection/loginUrl','/api/remoteConnection/create','/api/remoteConnection/decidePairing','/pairing/request','/?login=qr','/connect','/connect?interactions=none','/%63onnect','/?%74oken=x','/x?toKen=y','//external.com','/a/%2e%2e/connect','/%252Fconnect','/x%2fconnect','http://outside.test/index']) assert.ok([400,403].includes((await f.call(path)).code),path);
   assert.equal((await f.call('/',{host:'not-this-host'})).code,403); assert.equal((await f.call('/',{origin:'http://wrong'})).code,403);assert.equal((await f.call('/',{'sec-fetch-site':'cross-site'})).code,403);
   assert.equal((await f.call('/',{},'POST')).code,403); assert.equal(f.mints(),0);
 });

@@ -17,7 +17,10 @@ function target(raw) {
   try { decoded = decodeURIComponent(path); } catch { fail(400); }
   if (/[\x00-\x1f\x7f]/.test(decoded) || decoded.split('/').some(s => s === '..' || s === '.')) fail(400);
   const url = new URL(raw, 'http://proxy.invalid');
-  if (/^\/(?:connect(?:\/|$)|_vpn-admin)/i.test(decoded) || [...url.searchParams.keys()].some(k => k.toLowerCase() === 'token')) fail(403);
+  // Native-only login, pairing and owner RPCs can issue reusable Host access.
+  if (/^\/(?:(?:connect|pairing|api\/remoteConnection)(?:\/|$)|_vpn-admin)/i.test(decoded) ||
+      (decoded === '/' && url.searchParams.has('login')) ||
+      [...url.searchParams.keys()].some(k => k.toLowerCase() === 'token')) fail(403);
   return raw;
 }
 function origin(value, publicSide=false) {

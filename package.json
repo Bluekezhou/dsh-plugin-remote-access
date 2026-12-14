@@ -5,7 +5,7 @@
   "type": "module",
   "description": "VPN-only two-factor sign-in for a personal DSH web instance",
   "engines": {
-    "dsh": "0.2.2-rc.5",
+    "dsh": "0.3.0-rc.1",
     "node": ">=22.13.0"
   },
   "exports": {
@@ -27,6 +27,7 @@
     "qrcode-generator": "2.0.4"
   },
   "files": [
+    "native-browser.mjs",
     "index.js",
     "gateway.js",
     "admin.mjs",

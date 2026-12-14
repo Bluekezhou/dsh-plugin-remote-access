@@ -54,6 +54,6 @@ ctx.inject(['remoteAccessRoutes'], scope => {
 
 ## 开发与兼容
 
-支持 DSH 0.2.2-rc.5。开发环境运行 `npm ci --ignore-scripts && npm test`；测试不使用实际用户凭证。旧的本机管理 CLI 保留用于故障恢复，日常操作不需要它。网页保存的启停配置优先于旧环境变量。
+支持 DSH 0.3.0-rc.1。开发环境运行 `npm ci --ignore-scripts && npm test`；测试不使用实际用户凭证。旧的本机管理 CLI 保留用于故障恢复，日常操作不需要它。网页保存的启停配置优先于旧环境变量。
 
 仓库、源码目录和安装包均名为 `dsh-plugin-remote-access`；设置入口和网关分别使用独立标识 `dsh-remote-access-ui` 和 `dsh-remote-access-gateway`，不占用内建的 `remote-access`。认证目录随包名一起迁移为 `~/.dsh/remote-access`（0.4.0 起），从旧目录整体移动即可，不改变权限，已有因子、设备和配置原样沿用。环境变量为 `DSH_REMOTE_ACCESS_DIR`、`DSH_REMOTE_ACCESS_HOST`、`DSH_REMOTE_ACCESS_PORT`、`DSH_REMOTE_ACCESS_TLS_CERT`、`DSH_REMOTE_ACCESS_TLS_KEY`；改名前的 `DSH_VPN_LOGIN_DIR`、`DSH_VPN_LOGIN_HOST`、`DSH_VPN_LOGIN_PORT`、`DSH_VPN_TLS_CERT`、`DSH_VPN_TLS_KEY` 仍作为别名被读取。旧 profile 若仍以 `link:` 指向旧目录，须保留旧路径可用；不要卸载或停用正在提供访问控制的网关。待有独立访问控制和维护窗口后，再通过插件管理器切换来源。
